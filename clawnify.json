@@ -42,5 +42,9 @@
     ]
   },
 
-  "agent": "agent.md"
+  "agent": "agent.md",
+
+  "template": {
+    "image": "https://raw.githubusercontent.com/clawnify/OpenSEOSuite/main/readme-banner.png"
+  }
 }

@@ -1,0 +1,30 @@
+[
+  {
+    "src": "previews/content-gap.png",
+    "alt": "Conceptual content gap report: a table of searches where two competitor sites rank in Google's top 20 and the user's site does not, with each competitor's position, search volume and difficulty. Behind it, the competitor list, with a third competitor domain being typed in.",
+    "caption": "Find the keywords your competitors rank for and you don't.",
+    "width": 1600,
+    "height": 1000
+  },
+  {
+    "src": "previews/cost.png",
+    "alt": "Conceptual confirmation dialog asking whether to fetch a report from DataForSEO for about $0.13, with the user's balance, and the Spend $0.13 button being clicked. Behind it, the app's spend log listing each charge with its cost.",
+    "caption": "See what each report costs before it runs, and reopen saved ones for free.",
+    "width": 1600,
+    "height": 1000
+  },
+  {
+    "src": "previews/rank-tracker.png",
+    "alt": "Conceptual rank tracker detail for the keyword gooseneck kettle: position now 6, up 3 since the last check, best position 5, 18,100 monthly searches, and a line chart of the position over 30 daily checks climbing from 18 to 6. Behind it, the list of tracked keywords with their positions.",
+    "caption": "Track where your site ranks on Google, checked every day.",
+    "width": 1600,
+    "height": 1000
+  },
+  {
+    "src": "previews/site-audit.png",
+    "alt": "Conceptual site audit: a health score of 91, 4 errors and 12 warnings, and a list of issues by severity, such as pages answering with a 4xx error and missing meta descriptions, with the pointer on one issue to open its pages. Behind it, site-wide checks for SSL, HTTPS redirects, sitemap, robots.txt and 404 pages.",
+    "caption": "Audit your site for broken pages, missing titles and what search engines can't index.",
+    "width": 1600,
+    "height": 1000
+  }
+]

@@ -1,10 +1,25 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="readme-banner-dark.png" />
+  <img src="readme-banner.png" alt="OpenSEOSuite: the site explorer showing clawnify.com's domain rank, referring domains, backlinks, organic keywords and traffic, how many keywords sit in each band of Google's results, and 12 months of organic traffic" width="100%" />
+</picture>
+
 # OpenSEOSuite: The Open-Source Ahrefs Alternative
+
+[![Deploy with Clawnify](https://app.clawnify.com/deploy-button.svg)](https://app.clawnify.com/deploy?repo=clawnify/OpenSEOSuite)
 
 Keyword research, any site's organic keywords, top pages, competitors and backlinks, content gap, link intersect, batch analysis, daily rank tracking and site audits. An open-source alternative to Ahrefs and Semrush that runs on your own [DataForSEO](https://dataforseo.com) account: you pay per request, usually a few cents a report, with no seat or subscription. Every report shows its cost before it runs and is saved, so opening it again is free.
 
 An open-source app template provided by [Clawnify.com](https://clawnify.com).
 
-[![Deploy with Clawnify](https://app.clawnify.com/deploy-button.svg)](https://app.clawnify.com/deploy?repo=clawnify/OpenSEOSuite)
+## See it in action
+
+Conceptual UI illustrations of the app's main capabilities, with fictional example data. Open an image to see the details.
+
+| Find the keywords your rivals win | See the price before it runs |
+|---|---|
+| [![A content gap table of searches where two competitor sites rank in Google's top 20 and yours does not, with each competitor's position, in front of the competitor list with a third domain being typed](previews/content-gap.png)](previews/content-gap.png) | [![A dialog asking whether to fetch a report from DataForSEO for about $0.13, with the Spend button being clicked, in front of the app's log of every charge](previews/cost.png)](previews/cost.png) |
+| **Track your rankings daily** | **Audit every page** |
+| [![One tracked keyword's position now, best position and searches, with its position over 30 daily checks, in front of the list of tracked keywords](previews/rank-tracker.png)](previews/rank-tracker.png) | [![A site audit with its health score, errors and warnings and the issues by severity, in front of the site-wide checks such as HTTPS and sitemap](previews/site-audit.png)](previews/site-audit.png) |
 
 ## What it does
 
