@@ -1,0 +1,681 @@
+import { trackCost } from "../shared/price.js";
+import { createApp, createRoute, z, caller, pageParams, PageQuery, widgets, type Widget } from "@clawnify/app";
+import { verifyDelivery } from "@clawnify/queue";
+import type { Context } from "hono";
+import type { CredentialBinding } from "@clawnify/connections";
+import { auditCost, auditList, isList, listLabel, MAX_PAGES, startAudit } from "./audits.js";
+import { account, dataforseoConnected, DfsError, markets, PRICE, usd, type DfsErrorKind } from "./dfs.js";
+import { addKeywords, buckets, checkNow, keywordList, MAX_TRACKED, monthlyCost } from "./ranks.js";
+import {
+  defOf, estimate, fetchReport, getReport, isKind, KINDS, latest, listSaved, normalise, overviewSeries, page,
+  type Kind, type Options, type ReportRow, type SavedData, type View,
+} from "./reports.js";
+import { ensureBooked, stepAndBook, stepSoon } from "./steps.js";
+import {
+  bareDomain, get, getProject, getSettings, listProjects, newId, parseJson, query, run,
+  type AuditRow, type Project, type Settings, type TrackedRow,
+} from "./store.js";
+
+// In production Clawnify injects the CREDENTIALS broker binding (DataForSEO),
+// CLAWNIFY_ORG_ID and the org token (CLAWNIFY_TOKEN, for the platform queue).
+// The URLs are only set off-platform, to point them at a local stand-in.
+type Env = {
+  Bindings: {
+    DB: D1Database;
+    CREDENTIALS?: CredentialBinding;
+    CLAWNIFY_ORG_ID?: string;
+    CLAWNIFY_TOKEN?: string;
+    CLAWNIFY_API_URL?: string;
+    CLAWNIFY_QUEUE_URL?: string;
+    CLAWNIFY_SERVICES_URL?: string;
+  };
+};
+type C = Context<Env>;
+
+const app = createApp<Env>({
+  title: "OpenSEOSuite",
+  version: "1.0.0",
+  description:
+    "SEO research on your own DataForSEO account: keyword research, any domain's organic keywords, top pages, competitors and backlinks, content gap, batch analysis, daily rank tracking and site audits. Every report is saved, so opening it again costs nothing.",
+});
+
+// ── Shared pieces ──────────────────────────────────────────────────
+
+/** People, the workspace's agents and API tokens may change things and spend; other callers only read. */
+const mayWrite = (c: C) => ["user", "api", "agent"].includes(caller(c) ?? "");
+const originOf = (c: C) => new URL(c.req.url).origin;
+const READ_ONLY = { error: "Sign in to change this." };
+
+const STATUS: Record<DfsErrorKind, 400 | 409 | 429 | 502> = {
+  not_connected: 409, funds: 409, access: 409, backlinks_access: 409, limit: 429, input: 400, provider: 502,
+};
+const fail = (c: C, err: unknown) => {
+  if (err instanceof DfsError) return c.json({ error: err.message, reason: err.kind }, STATUS[err.kind]);
+  return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+};
+
+const Out = z.object({}).passthrough();
+const ErrorOut = z.object({ error: z.string() }).passthrough().openapi("Error");
+const json = (schema: z.ZodTypeAny, description: string) => ({ content: { "application/json": { schema } }, description });
+const RESPONSES = {
+  200: json(Out, "OK"),
+  400: json(ErrorOut, "The request is not usable"),
+  402: json(ErrorOut, "The DataForSEO balance is below the estimate"),
+  403: json(ErrorOut, "Only signed-in people and the workspace's agents may do this"),
+  404: json(ErrorOut, "Not found"),
+  409: json(ErrorOut, "Needs confirming (needs_confirm, estimate), or DataForSEO is not connected or short of funds (reason)"),
+  429: json(ErrorOut, "DataForSEO is limiting requests"),
+  500: json(ErrorOut, "Something failed"),
+  502: json(ErrorOut, "DataForSEO failed"),
+};
+const body = (schema: z.ZodTypeAny) => ({ body: { content: { "application/json": { schema } }, required: true } });
+const Id = z.object({ id: z.string() });
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
+const domains = (v: unknown) =>
+  (Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\s,]+/) : []).filter((x): x is string => typeof x === "string").map(bareDomain).filter((d) => d.includes("."));
+
+/** Paid work above the confirm threshold waits for confirm: true, and for a balance that covers it. */
+async function guard(c: C, cost: number, confirm: unknown) {
+  const s = await getSettings();
+  if (cost <= s.confirm_over) return null;
+  if (confirm !== true) {
+    return c.json({ error: `This costs about ${usd(cost)} on your DataForSEO account. Send confirm: true to run it.`, needs_confirm: true, estimate: cost }, 409);
+  }
+  const acct = await account(c.env).catch(() => null);
+  if (acct?.balance !== null && acct?.balance !== undefined && acct.balance < cost) {
+    return c.json({ error: `This costs about ${usd(cost)} and your DataForSEO balance is ${usd(acct.balance)}. Top it up at app.dataforseo.com.`, reason: "funds", estimate: cost }, 402);
+  }
+  return null;
+}
+
+const market = (s: Settings, loc: unknown, lang: unknown) => ({
+  location_code: num(loc) ?? s.location_code,
+  language_code: typeof lang === "string" && /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(lang) ? lang : s.language_code,
+});
+
+// ── Status and settings ────────────────────────────────────────────
+
+async function spendSince(iso: string) {
+  return (await get<{ total: number | null }>("SELECT SUM(cost) AS total FROM spend WHERE created_at >= ?", [iso]))?.total ?? 0;
+}
+
+app.openapi(createRoute({ method: "get", path: "/api/status", summary: "Whether DataForSEO is connected, its balance, what this app spent, and the background schedule", responses: RESPONSES }), async (c) => {
+  try {
+    const s = await getSettings();
+    const connected = await dataforseoConnected(c.env).catch(() => false);
+    let login: string | null = null;
+    let balance: number | null = null;
+    let problem: string | null = null;
+    if (connected) {
+      try {
+        ({ login, balance } = await account(c.env));
+      } catch (err) {
+        problem = err instanceof Error ? err.message : String(err);
+      }
+    }
+    await ensureBooked(c.env, originOf(c)).catch(() => undefined);
+    const now = new Date();
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+    return c.json({
+      dataforseo: { connected, login, balance, problem },
+      spend: { today: await spendSince(day), month: await spendSince(month), all: await spendSince("") },
+      settings: s,
+      next_step_at: s.next_step_at,
+      last_error: s.last_error,
+    }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+const SettingsPatch = z.object({
+  location_code: z.number().int().optional(),
+  language_code: z.string().optional(),
+  confirm_over: z.number().min(0).max(100).optional(),
+  rank_cadence: z.enum(["daily", "weekly", "off"]).optional(),
+  rank_depth: z.number().int().optional().openapi({ description: "Results checked per keyword: 10, 20, 50 or 100. Each 10 costs the same again." }),
+  snapshot_cadence: z.enum(["weekly", "off"]).optional(),
+  audit_max_pages: z.number().int().optional(),
+  audit_javascript: z.boolean().optional(),
+});
+
+app.openapi(createRoute({ method: "get", path: "/api/settings", summary: "The default market, confirm threshold, schedules and audit defaults", responses: RESPONSES }), async (c) => c.json({ settings: await getSettings() }, 200));
+
+app.openapi(createRoute({ method: "patch", path: "/api/settings", summary: "Change settings; send only the fields to change", request: body(SettingsPatch), responses: RESPONSES }), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof SettingsPatch>;
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  const set = (col: string, v: unknown) => {
+    sets.push(`${col} = ?`);
+    vals.push(v);
+  };
+  if (num(b.location_code) !== undefined) set("location_code", Math.round(num(b.location_code)!));
+  if (typeof b.language_code === "string" && /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(b.language_code)) set("language_code", b.language_code);
+  if (num(b.confirm_over) !== undefined) set("confirm_over", Math.min(100, Math.max(0, num(b.confirm_over)!)));
+  if (b.rank_cadence && ["daily", "weekly", "off"].includes(b.rank_cadence)) set("rank_cadence", b.rank_cadence);
+  if (num(b.rank_depth) !== undefined) set("rank_depth", [10, 20, 50, 100].includes(num(b.rank_depth)!) ? num(b.rank_depth) : 10);
+  if (b.snapshot_cadence && ["weekly", "off"].includes(b.snapshot_cadence)) set("snapshot_cadence", b.snapshot_cadence);
+  if (num(b.audit_max_pages) !== undefined) set("audit_max_pages", Math.min(MAX_PAGES, Math.max(1, Math.round(num(b.audit_max_pages)!))));
+  if (typeof b.audit_javascript === "boolean") set("audit_javascript", b.audit_javascript ? 1 : 0);
+  await getSettings();
+  if (sets.length) await run(`UPDATE settings SET ${sets.join(", ")} WHERE id = 1`, vals);
+  await stepSoon(c.env, originOf(c)).catch(() => undefined);
+  return c.json({ settings: await getSettings() }, 200);
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/markets", summary: "Countries and languages DataForSEO has data for (location_code, language codes)",
+  request: { query: PageQuery }, responses: RESPONSES,
+}), async (c) => {
+  try {
+    const { page: p, limit, offset, search } = pageParams(c.req.valid("query"), { defaultLimit: 200, maxLimit: 200 });
+    // The list is free; it is kept for a month so the picker opens without asking DataForSEO.
+    const cached = await get<{ data: string; fetched_at: string }>("SELECT data, fetched_at FROM reports WHERE kind = 'markets' ORDER BY fetched_at DESC LIMIT 1");
+    let all = cached && Date.now() - Date.parse(cached.fetched_at) < 30 * 86_400_000 ? parseJson<Awaited<ReturnType<typeof markets>>>(cached.data, []) : null;
+    if (!all) {
+      all = await markets(c.env);
+      await run("DELETE FROM reports WHERE kind = 'markets'");
+      await run("INSERT INTO reports (id, kind, subject, cache_key, data) VALUES (?, 'markets', 'all', 'markets', ?)", [newId(), JSON.stringify(all)]);
+    }
+    const q = search.toLowerCase();
+    const hits = q ? all.filter((m) => m.name.toLowerCase().includes(q)) : all;
+    return c.json({ markets: hits.slice(offset, offset + limit), total: hits.length, page: p, limit }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/spend", summary: "What each DataForSEO call cost, newest first",
+  request: { query: PageQuery }, responses: RESPONSES,
+}), async (c) => {
+  const { page: p, limit, offset } = pageParams(c.req.valid("query"));
+  const items = await query("SELECT kind, endpoint, cost, created_at FROM spend ORDER BY created_at DESC LIMIT ? OFFSET ?", [limit, offset]);
+  const n = await get<{ n: number }>("SELECT COUNT(*) AS n FROM spend");
+  return c.json({ items, total: n?.n ?? 0, page: p, limit }, 200);
+});
+
+// ── Reports ────────────────────────────────────────────────────────
+
+const KindParam = z.object({ kind: z.enum(KINDS).openapi({ description: "Which report" }) });
+
+const ReportQuery = PageQuery.extend({
+  subject: z.string().openapi({ description: "A domain (example.com), a keyword, or for batch a list of domains separated by commas" }),
+  location_code: z.string().optional().openapi({ description: "Market; defaults to the setting (2840 = United States)" }),
+  language_code: z.string().optional(),
+  rows: z.string().optional().openapi({ description: "How many rows to fetch from DataForSEO (default 100, up to 1000); more rows cost more" }),
+  competitors: z.string().optional().openapi({ description: "content-gap and link-intersect: competitor domains, comma-separated" }),
+  broken: z.string().optional().openapi({ description: "backlinks: 1 for broken backlinks only" }),
+  source: z.enum(["suggestions", "related", "ideas"]).optional().openapi({ description: "keyword-ideas: matching terms (suggestions), related searches, or ideas" }),
+  sort: z.string().optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  cluster: z.string().optional(),
+  questions: z.string().optional(),
+  intent: z.string().optional(),
+});
+
+const ReportBody = z.object({
+  subject: z.string(),
+  location_code: z.number().int().optional(),
+  language_code: z.string().optional(),
+  rows: z.number().int().optional(),
+  competitors: z.array(z.string()).optional(),
+  broken: z.boolean().optional(),
+  source: z.enum(["suggestions", "related", "ideas"]).optional(),
+  confirm: z.boolean().optional().openapi({ description: "Required when the estimate is above the confirm threshold" }),
+});
+
+function meta(r: ReportRow, data: SavedData) {
+  return {
+    id: r.id, kind: r.kind, subject: r.subject, location_code: r.location_code, language_code: r.language_code,
+    options: parseJson<Options>(r.params, {}), cost: r.cost, fetched_at: r.fetched_at, summary: data.summary,
+    rows_saved: data.rows.length, available: data.available,
+  };
+}
+
+function viewOf(q: Record<string, string | undefined>, pg: { offset: number; limit: number; search: string }): View {
+  return {
+    offset: pg.offset, limit: pg.limit, q: pg.search || undefined, sort: q.sort || undefined, dir: q.dir === "asc" ? "asc" : "desc",
+    cluster: q.cluster || undefined, questions: q.questions === "1" || q.questions === "true", intent: q.intent || undefined,
+  };
+}
+
+function answer(c: C, r: ReportRow | null, extra: Record<string, unknown>, pg: { page: number; limit: number }, v: View) {
+  if (!r) return c.json({ report: null, rows: [], total: 0, page: pg.page, limit: pg.limit, ...extra }, 200);
+  const data = parseJson<SavedData>(r.data, { summary: null, rows: [], available: null });
+  const { total, rows } = page(data.rows, v);
+  return c.json({ report: meta(r, data), rows, total, page: pg.page, limit: pg.limit, ...extra }, 200);
+}
+
+app.openapi(createRoute({
+  method: "get", path: "/api/reports/{kind}",
+  summary: "The newest saved copy of a report, free. report is null when it was never fetched: estimate says what fetching it costs",
+  request: { params: KindParam, query: ReportQuery }, responses: RESPONSES,
+}), async (c) => {
+  try {
+    const kind = c.req.valid("param").kind as Kind;
+    const q = c.req.valid("query");
+    const s = await getSettings();
+    const pg = pageParams(q, { defaultLimit: 50, maxLimit: 500 });
+    const r = normalise(kind, q.subject, market(s, q.location_code, q.language_code), {
+      limit: num(q.rows), competitors: domains(q.competitors), broken: q.broken === "1" || q.broken === "true", source: q.source,
+    });
+    if ("error" in r) return c.json({ error: r.error }, 400);
+    const cost = estimate(r);
+    return answer(c, await latest(r), { estimate: cost, needs_confirm: cost > s.confirm_over }, pg, viewOf(q, pg));
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/reports/{kind}",
+  summary: "Fetch a report from DataForSEO now (this spends) and save it. Returns it as GET does",
+  request: { params: KindParam, ...body(ReportBody) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  try {
+    const kind = c.req.valid("param").kind as Kind;
+    const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof ReportBody>;
+    const s = await getSettings();
+    const r = normalise(kind, typeof b.subject === "string" ? b.subject : "", market(s, b.location_code, b.language_code), {
+      limit: num(b.rows), competitors: domains(b.competitors), broken: b.broken === true, source: b.source,
+    });
+    if ("error" in r) return c.json({ error: r.error }, 400);
+    const cost = estimate(r);
+    const stop = await guard(c, cost, b.confirm);
+    if (stop) return stop;
+    const saved = await fetchReport(c.env, r, s);
+    const pg = { page: 1, limit: 50, offset: 0 };
+    return answer(c, saved, { estimate: cost, needs_confirm: false }, pg, { offset: 0, limit: 50 });
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/saved-reports", summary: "Saved reports, newest first, without their rows",
+  request: { query: PageQuery.extend({ kind: z.string().optional().openapi({ description: "One kind, or several comma-separated" }) }) }, responses: RESPONSES,
+}), async (c) => {
+  const q = c.req.valid("query");
+  const { page: p, limit, offset } = pageParams(q);
+  const kinds = (q.kind ?? "").split(",").filter(isKind);
+  const { items, more } = await listSaved(kinds.length ? kinds : [...KINDS], offset, limit);
+  return c.json({ items, more, page: p, limit }, 200);
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/saved-reports/{id}", summary: "One saved copy of a report, with a page of its rows",
+  request: { params: Id, query: ReportQuery.omit({ subject: true }) }, responses: RESPONSES,
+}), async (c) => {
+  const r = await getReport(c.req.valid("param").id);
+  if (!r || !isKind(r.kind)) return c.json({ error: "No such report" }, 404);
+  const q = c.req.valid("query");
+  const pg = pageParams(q, { defaultLimit: 50, maxLimit: 500 });
+  return answer(c, r, {}, pg, viewOf(q, pg));
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/estimate/{kind}", summary: "What a report would cost, without fetching it",
+  request: { params: KindParam, query: ReportQuery.pick({ subject: true, rows: true, competitors: true, source: true }) }, responses: RESPONSES,
+}), async (c) => {
+  const kind = c.req.valid("param").kind as Kind;
+  const q = c.req.valid("query");
+  const s = await getSettings();
+  const r = normalise(kind, q.subject, s, { limit: num(q.rows), competitors: domains(q.competitors), source: q.source });
+  if ("error" in r) return c.json({ error: r.error }, 400);
+  const cost = estimate(r);
+  return c.json({ estimate: cost, needs_confirm: cost > s.confirm_over, rows: defOf(kind).limit ?? null }, 200);
+});
+
+// ── Projects ───────────────────────────────────────────────────────
+
+type Summary = {
+  organic?: { keywords: number | null; traffic: number | null; value: number | null; top3: number | null } | null;
+  backlinks?: { rank: number | null; backlinks: number | null; referring_domains: number | null } | null;
+} | null;
+
+/** A project as the dashboard shows it: its latest numbers, the ones before, the trend, rankings and audit. */
+async function card(p: Project, s: Settings) {
+  const series = await overviewSeries(p.domain, s);
+  const points = series.map((x) => {
+    const sm = x.summary as Summary;
+    return {
+      at: x.fetched_at,
+      traffic: sm?.organic?.traffic ?? null,
+      keywords: sm?.organic?.keywords ?? null,
+      value: sm?.organic?.value ?? null,
+      rank: sm?.backlinks?.rank ?? null,
+      referring_domains: sm?.backlinks?.referring_domains ?? null,
+      backlinks: sm?.backlinks?.backlinks ?? null,
+    };
+  });
+  const audits = await query<AuditRow>("SELECT * FROM audits WHERE project_id = ? ORDER BY started_at DESC LIMIT 6", [p.id]);
+  const done = audits.filter((a) => a.status === "done");
+  return {
+    ...p,
+    latest: points.at(-1) ?? null,
+    previous: points.at(-2) ?? null,
+    series: points,
+    tracked: await buckets(p.id),
+    audit: done[0] ? { id: done[0].id, score: done[0].score, previous: done[1]?.score ?? null, finished_at: done[0].finished_at, pages: done[0].pages_crawled } : null,
+    audit_running: audits.some((a) => a.status === "crawling"),
+  };
+}
+
+const ProjectBody = z.object({
+  domain: z.string(),
+  name: z.string().optional(),
+  competitors: z.array(z.string()).optional(),
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/projects", summary: "Your sites, with their latest numbers, trend, rankings and audit score",
+  request: { query: PageQuery }, responses: RESPONSES,
+}), async (c) => {
+  const { page: p, limit, offset } = pageParams(c.req.valid("query"));
+  const s = await getSettings();
+  const all = await listProjects();
+  const items = await Promise.all(all.slice(offset, offset + limit).map((x) => card(x, s)));
+  return c.json({ projects: items, total: all.length, page: p, limit }, 200);
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/projects",
+  summary: "Add a site. Its overview is fetched straight away (about $0.04) and refreshed weekly",
+  request: body(ProjectBody), responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof ProjectBody>;
+  const domain = bareDomain(typeof b.domain === "string" ? b.domain : "");
+  if (!domain.includes(".")) return c.json({ error: "Type the site's domain, such as example.com" }, 400);
+  if (await get("SELECT id FROM projects WHERE domain = ?", [domain])) return c.json({ error: `${domain} is already a project` }, 409);
+  const id = newId();
+  await run("INSERT INTO projects (id, domain, name) VALUES (?, ?, ?)", [id, domain, (typeof b.name === "string" ? b.name.trim() : "").slice(0, 100)]);
+  for (const d of domains(b.competitors).filter((d) => d !== domain).slice(0, 10)) {
+    await run("INSERT OR IGNORE INTO competitors (id, project_id, domain) VALUES (?, ?, ?)", [newId(), id, d]);
+  }
+  const s = await getSettings();
+  let note: string | null = null;
+  try {
+    const r = normalise("overview", domain, s, {});
+    if (!("error" in r)) await fetchReport(c.env, r, s);
+  } catch (err) {
+    note = err instanceof Error ? err.message : String(err);
+  }
+  await stepSoon(c.env, originOf(c)).catch(() => undefined);
+  return c.json({ project: await card((await getProject(id))!, s), note }, 200);
+});
+
+app.openapi(createRoute({ method: "get", path: "/api/projects/{id}", summary: "One site with its numbers", request: { params: Id }, responses: RESPONSES }), async (c) => {
+  const p = await getProject(c.req.valid("param").id);
+  if (!p) return c.json({ error: "No such project" }, 404);
+  return c.json({ project: await card(p, await getSettings()) }, 200);
+});
+
+app.openapi(createRoute({
+  method: "patch", path: "/api/projects/{id}", summary: "Rename a site, or replace its competitors",
+  request: { params: Id, ...body(ProjectBody.partial().omit({ domain: true })) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const p = await getProject(c.req.valid("param").id);
+  if (!p) return c.json({ error: "No such project" }, 404);
+  const b = (await c.req.json().catch(() => ({}))) as { name?: unknown; competitors?: unknown };
+  if (typeof b.name === "string") await run("UPDATE projects SET name = ? WHERE id = ?", [b.name.trim().slice(0, 100), p.id]);
+  if (b.competitors !== undefined) {
+    const list = domains(b.competitors).filter((d) => d !== p.domain).slice(0, 10);
+    await run("DELETE FROM competitors WHERE project_id = ?", [p.id]);
+    for (const d of list) await run("INSERT OR IGNORE INTO competitors (id, project_id, domain) VALUES (?, ?, ?)", [newId(), p.id, d]);
+  }
+  return c.json({ project: await getProject(p.id) }, 200);
+});
+
+app.openapi(createRoute({
+  method: "delete", path: "/api/projects/{id}", summary: "Remove a site with its tracked keywords, rank history and audits. Saved reports stay",
+  request: { params: Id }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const id = c.req.valid("param").id;
+  // D1 enforces foreign keys, but each table is cleared explicitly so nothing depends on it.
+  await run("DELETE FROM rank_checks WHERE keyword_id IN (SELECT id FROM tracked_keywords WHERE project_id = ?)", [id]);
+  await run("DELETE FROM tracked_keywords WHERE project_id = ?", [id]);
+  await run("DELETE FROM audits WHERE project_id = ?", [id]);
+  await run("DELETE FROM competitors WHERE project_id = ?", [id]);
+  await run("DELETE FROM projects WHERE id = ?", [id]);
+  return c.json({ ok: true }, 200);
+});
+
+// ── Rank tracking ──────────────────────────────────────────────────
+
+const TRACKED_SORTS = new Set(["keyword", "position", "volume", "kd", "best_position", "checked_at", "created_at"]);
+
+app.openapi(createRoute({
+  method: "get", path: "/api/projects/{id}/keywords", summary: "A site's tracked keywords with their position, change and best position",
+  request: { params: Id, query: PageQuery.extend({ sort: z.string().optional(), dir: z.enum(["asc", "desc"]).optional(), band: z.enum(["1-3", "4-10", "11-20", "21+", "none"]).optional() }) },
+  responses: RESPONSES,
+}), async (c) => {
+  const p = await getProject(c.req.valid("param").id);
+  if (!p) return c.json({ error: "No such project" }, 404);
+  const q = c.req.valid("query");
+  const { page: pg, limit, offset, search } = pageParams(q, { defaultLimit: 50, maxLimit: 200 });
+  const sort = TRACKED_SORTS.has(q.sort ?? "") ? q.sort! : "position";
+  const dir = q.dir === "desc" ? "DESC" : "ASC";
+  const where = ["project_id = ?"];
+  const vals: unknown[] = [p.id];
+  if (search) {
+    where.push("keyword LIKE ?");
+    vals.push(`%${search.toLowerCase()}%`);
+  }
+  const BANDS = { "1-3": "position BETWEEN 1 AND 3", "4-10": "position BETWEEN 4 AND 10", "11-20": "position BETWEEN 11 AND 20", "21+": "position > 20", none: "position IS NULL AND checked_at IS NOT NULL" };
+  const band = q.band ? BANDS[q.band] : undefined;
+  if (band) where.push(`(${band})`);
+  const items = await query<TrackedRow>(
+    `SELECT * FROM tracked_keywords WHERE ${where.join(" AND ")} ORDER BY ${sort} IS NULL, ${sort} ${dir}, keyword LIMIT ? OFFSET ?`,
+    [...vals, limit, offset],
+  );
+  const n = await get<{ n: number }>(`SELECT COUNT(*) AS n FROM tracked_keywords WHERE ${where.join(" AND ")}`, vals);
+  const s = await getSettings();
+  const b = await buckets(p.id);
+  return c.json({
+    keywords: items, total: n?.n ?? 0, page: pg, limit, buckets: b,
+    monthly_cost: monthlyCost(b.total, s), cadence: s.rank_cadence, depth: s.rank_depth,
+  }, 200);
+});
+
+const KeywordsBody = z.object({
+  keywords: z.union([z.string(), z.array(z.string())]).openapi({ description: "Keywords, one per line or as a list" }),
+  location_code: z.number().int().optional(),
+  language_code: z.string().optional(),
+  confirm: z.boolean().optional(),
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/projects/{id}/keywords",
+  summary: "Track keywords for a site: their volume is looked up now (about $0.012 per 100), then each is checked on Google on the rank schedule",
+  request: { params: Id, ...body(KeywordsBody) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  try {
+    const p = await getProject(c.req.valid("param").id);
+    if (!p) return c.json({ error: "No such project" }, 404);
+    const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof KeywordsBody>;
+    const list = keywordList(b.keywords);
+    if (!list.length) return c.json({ error: "Type at least one keyword" }, 400);
+    const s = await getSettings();
+    const cost = trackCost(list.length, s.rank_depth);
+    const stop = await guard(c, cost, b.confirm);
+    if (stop) return stop;
+    const added = await addKeywords(c.env, p.id, list, market(s, b.location_code, b.language_code));
+    await stepSoon(c.env, originOf(c)).catch(() => undefined);
+    const total = (await buckets(p.id)).total;
+    return c.json({ ...added, tracked: total, max: MAX_TRACKED, monthly_cost: monthlyCost(total, s) }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/projects/{id}/check", summary: "Check every tracked keyword of a site on Google now, outside the schedule",
+  request: { params: Id, ...body(z.object({ confirm: z.boolean().optional() })) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const p = await getProject(c.req.valid("param").id);
+  if (!p) return c.json({ error: "No such project" }, 404);
+  const b = (await c.req.json().catch(() => ({}))) as { confirm?: boolean };
+  const s = await getSettings();
+  const n = (await buckets(p.id)).total;
+  const stop = await guard(c, n * PRICE.serpQueued(s.rank_depth), b.confirm);
+  if (stop) return stop;
+  const queued = await checkNow(p.id);
+  await stepSoon(c.env, originOf(c)).catch(() => undefined);
+  return c.json({ queued, estimate: queued * PRICE.serpQueued(s.rank_depth) }, 200);
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/keywords/{id}", summary: "One tracked keyword with its position history, newest first, and the results page of each check",
+  request: { params: Id, query: PageQuery }, responses: RESPONSES,
+}), async (c) => {
+  const k = await get<TrackedRow>("SELECT * FROM tracked_keywords WHERE id = ?", [c.req.valid("param").id]);
+  if (!k) return c.json({ error: "No such keyword" }, 404);
+  const { page: pg, limit, offset } = pageParams(c.req.valid("query"), { defaultLimit: 90, maxLimit: 400 });
+  const checks = await query<{ position: number | null; url: string | null; depth: number; top: string; features: string; checked_at: string }>(
+    "SELECT position, url, depth, top, features, checked_at FROM rank_checks WHERE keyword_id = ? ORDER BY checked_at DESC LIMIT ? OFFSET ?",
+    [k.id, limit, offset],
+  );
+  const n = await get<{ n: number }>("SELECT COUNT(*) AS n FROM rank_checks WHERE keyword_id = ?", [k.id]);
+  return c.json({
+    keyword: k,
+    project: await getProject(k.project_id),
+    checks: checks.map((x) => ({ ...x, top: parseJson(x.top, []), features: parseJson(x.features, []) })),
+    total: n?.n ?? 0, page: pg, limit,
+  }, 200);
+});
+
+app.openapi(createRoute({ method: "delete", path: "/api/keywords/{id}", summary: "Stop tracking a keyword and drop its history", request: { params: Id }, responses: RESPONSES }), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const id = c.req.valid("param").id;
+  await run("DELETE FROM rank_checks WHERE keyword_id = ?", [id]);
+  await run("DELETE FROM tracked_keywords WHERE id = ?", [id]);
+  return c.json({ ok: true }, 200);
+});
+
+// ── Site audits ────────────────────────────────────────────────────
+
+const auditOut = (a: AuditRow) => ({ ...a, javascript: !!a.javascript, summary: parseJson(a.summary, null) });
+
+app.openapi(createRoute({
+  method: "get", path: "/api/projects/{id}/audits", summary: "A site's audits, newest first; the newest finished one with its issues",
+  request: { params: Id, query: PageQuery }, responses: RESPONSES,
+}), async (c) => {
+  const p = await getProject(c.req.valid("param").id);
+  if (!p) return c.json({ error: "No such project" }, 404);
+  const { page: pg, limit, offset } = pageParams(c.req.valid("query"), { defaultLimit: 20 });
+  const items = await query<AuditRow>(
+    "SELECT id, project_id, task_id, status, max_pages, javascript, pages_crawled, score, NULL AS summary, error, started_at, finished_at FROM audits WHERE project_id = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
+    [p.id, limit, offset],
+  );
+  const n = await get<{ n: number }>("SELECT COUNT(*) AS n FROM audits WHERE project_id = ?", [p.id]);
+  const last = await get<AuditRow>("SELECT * FROM audits WHERE project_id = ? AND status = 'done' ORDER BY started_at DESC LIMIT 1", [p.id]);
+  const s = await getSettings();
+  return c.json({
+    audits: items.map(auditOut), total: n?.n ?? 0, page: pg, limit,
+    latest: last ? auditOut(last) : null,
+    defaults: { max_pages: s.audit_max_pages, javascript: s.audit_javascript, estimate: auditCost(s.audit_max_pages, s.audit_javascript) },
+  }, 200);
+});
+
+const AuditBody = z.object({
+  max_pages: z.number().int().optional().openapi({ description: `Pages to crawl at most, up to ${MAX_PAGES}; defaults to the setting` }),
+  javascript: z.boolean().optional().openapi({ description: "Render JavaScript (about ten times the price per page)" }),
+  confirm: z.boolean().optional(),
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/projects/{id}/audits", summary: "Crawl a site now and check every page. Costs $0.00015 a page, $0.0015 with JavaScript",
+  request: { params: Id, ...body(AuditBody) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  try {
+    const p = await getProject(c.req.valid("param").id);
+    if (!p) return c.json({ error: "No such project" }, 404);
+    const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof AuditBody>;
+    const s = await getSettings();
+    const pages = Math.min(MAX_PAGES, Math.max(1, Math.round(num(b.max_pages) ?? s.audit_max_pages)));
+    const js = typeof b.javascript === "boolean" ? b.javascript : s.audit_javascript;
+    const stop = await guard(c, auditCost(pages, js), b.confirm);
+    if (stop) return stop;
+    const a = await startAudit(c.env, p, pages, js);
+    await stepSoon(c.env, originOf(c)).catch(() => undefined);
+    return c.json({ audit: auditOut(a), estimate: auditCost(pages, js) }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+app.openapi(createRoute({ method: "get", path: "/api/audits/{id}", summary: "One audit with its summary and issues", request: { params: Id }, responses: RESPONSES }), async (c) => {
+  const a = await get<AuditRow>("SELECT * FROM audits WHERE id = ?", [c.req.valid("param").id]);
+  if (!a) return c.json({ error: "No such audit" }, 404);
+  return c.json({ audit: auditOut(a), project: await getProject(a.project_id) }, 200);
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/audits/{id}/list/{list}",
+  summary: "The pages or links behind one issue of a finished audit: an issue check (no_h1_tag, …) or pages, broken-links, outgoing-links, non-indexable, duplicate-titles, duplicate-descriptions. Free",
+  request: { params: z.object({ id: z.string(), list: z.string() }), query: PageQuery }, responses: RESPONSES,
+}), async (c) => {
+  try {
+    const { id, list } = c.req.valid("param");
+    const a = await get<AuditRow>("SELECT * FROM audits WHERE id = ?", [id]);
+    if (!a) return c.json({ error: "No such audit" }, 404);
+    if (!isList(list)) return c.json({ error: `No list called ${list}` }, 404);
+    if (a.status !== "done") return c.json({ error: "This audit has not finished" }, 409);
+    const { page: pg, limit, offset } = pageParams(c.req.valid("query"), { defaultLimit: 50 });
+    const got = await auditList(c.env, a, list, offset, limit);
+    return c.json({ list, label: listLabel(list), ...got, page: pg, limit }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+// ── Background steps ───────────────────────────────────────────────
+
+// The platform queue's target: a signed delivery on a declared public route.
+app.post("/api/run", async (c) => {
+  const raw = await c.req.text();
+  const signed = await verifyDelivery(raw, {
+    signature: c.req.header("X-Queue-Signature") ?? null,
+    timestamp: c.req.header("X-Queue-Timestamp") ?? null,
+    keyId: c.req.header("X-Queue-Key-Id") ?? null,
+  }).catch(() => false);
+  if (!signed && !mayWrite(c)) return c.json({ error: "Sign in to run it." }, 403);
+  try {
+    const next = await stepAndBook(c.env, originOf(c));
+    return c.json({ next: next?.toISOString() ?? null }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+// ── Home page widgets ──────────────────────────────────────────────
+
+widgets(app, async () => {
+  const s = await getSettings();
+  const [p] = await listProjects();
+  if (!p) return [];
+  const series = (await overviewSeries(p.domain, s, 12)).map((x) => ({ x: x.fetched_at.slice(0, 10), y: (x.summary as Summary)?.organic?.traffic ?? 0 }));
+  const b = await buckets(p.id);
+  const out: Widget[] = [];
+  if (series.length) out.push({ key: "organic-traffic", kind: "series", title: `Organic traffic · ${p.domain}`.slice(0, 80), points: series, at: "/", icon: "globe", color: "blue" });
+  if (b.total) {
+    out.push({
+      key: "rankings", kind: "breakdown", title: `Tracked keywords · ${p.domain}`.slice(0, 80), at: `/ranks?project=${p.id}`, icon: "target", color: "green",
+      items: [{ label: "Top 3", value: b["1-3"] }, { label: "4 to 10", value: b["4-10"] }, { label: "11 to 20", value: b["11-20"] }, { label: "21 and below", value: b["21+"] }, { label: "Not ranking", value: b.none }],
+    });
+  }
+  return out;
+});
+
+export default app;

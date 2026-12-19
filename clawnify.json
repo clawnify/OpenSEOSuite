@@ -1,0 +1,46 @@
+{
+  "$schema": "https://app.clawnify.com/schema/v1/clawnify.json",
+  "version": 1,
+  "name": "SEO research",
+  "description": "Keyword research, any site's organic keywords, top pages, competitors and backlinks, content gap, link intersect, batch analysis of up to 1,000 domains, daily rank tracking and site audits, paid per request on your own DataForSEO account. Every report shows its cost first and is saved, so opening it again is free. Best for replacing a paid SEO suite subscription, tracking rankings, and researching competitors' search traffic and links.",
+  "icon": "icon.svg",
+  "tags": ["marketing", "seo", "keyword-research", "backlinks", "rank-tracking"],
+
+  "app": {
+    "framework": "react+hono",
+    "database": true,
+    "storage": false,
+    "credentials": ["dataforseo"]
+  },
+
+  "api": {
+    "public_routes": [
+      { "path": "/api/run", "methods": ["POST"] }
+    ]
+  },
+
+  "deploy": {
+    "subtitle": "Research keywords, competitors and backlinks, and track your rankings, on your own DataForSEO account",
+    "prompts": [
+      {
+        "key": "site",
+        "label": "Your website",
+        "placeholder": "e.g. acme.com",
+        "required": true
+      },
+      {
+        "key": "competitors",
+        "label": "Which sites compete with you in search?",
+        "placeholder": "e.g. rival.com, other.com"
+      },
+      {
+        "key": "keywords",
+        "label": "Which searches do you want to rank for?",
+        "type": "textarea",
+        "placeholder": "One per line, e.g. scheduling software for physiotherapists"
+      }
+    ]
+  },
+
+  "agent": "agent.md"
+}
