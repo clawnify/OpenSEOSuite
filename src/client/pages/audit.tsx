@@ -7,7 +7,7 @@ import { useLoad } from "@/hooks/use-load";
 import { link, type Navigate, type Route } from "@/hooks/use-router";
 import { full, hostOf, pathOf, plural, usd, when } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { EmptyState, Out, PageBody, PageHeader, Pager, Pill, SectionTitle, Skeleton, Table, Tile, Tiles, type Column } from "@/components/shared";
+import { EmptyState, MetricStrip, Out, PageBody, PageHeader, Pager, Panel, Pill, Skeleton, Table, Tile, type Column } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/select";
@@ -122,23 +122,20 @@ function Results({ audit, navigate, projectId }: { audit: Audit; navigate: Navig
   const checks = SITE_CHECKS.filter((c) => typeof s.site[c.key] === "boolean");
   return (
     <>
-      <Tiles className="md:grid-cols-3 xl:grid-cols-6">
-        <Tile label="Health score" value={s.score === null ? "–" : Math.round(s.score)} hint="DataForSEO's on-page score, 0 to 100" tone={s.score !== null && s.score >= 90 ? "success" : undefined} />
-        <Tile label="Pages crawled" value={full(s.crawled)} hint={s.stop_reason === "limit_exceeded" ? "Stopped at the page limit: there are more pages" : undefined} />
-        <Tile label="Errors" value={full(count("error"))} tone={count("error") ? "danger" : undefined} />
-        <Tile label="Warnings" value={full(count("warning"))} />
-        <Tile label="Broken links" value={full(s.broken_links)} tone={s.broken_links ? "danger" : undefined} />
-        <Tile label="Not indexable" value={full(s.non_indexable)} />
-      </Tiles>
+      <MetricStrip>
+        <Tile bare label="Health score" value={s.score === null ? "–" : Math.round(s.score)} hint="DataForSEO's on-page score, 0 to 100" tone={s.score !== null && s.score >= 90 ? "success" : undefined} />
+        <Tile bare label="Pages crawled" value={full(s.crawled)} hint={s.stop_reason === "limit_exceeded" ? "Stopped at the page limit: there are more pages" : undefined} />
+        <Tile bare label="Errors" value={full(count("error"))} tone={count("error") ? "danger" : undefined} />
+        <Tile bare label="Warnings" value={full(count("warning"))} />
+        <Tile bare label="Broken links" value={full(s.broken_links)} tone={s.broken_links ? "danger" : undefined} />
+        <Tile bare label="Not indexable" value={full(s.non_indexable)} />
+      </MetricStrip>
       <p className="text-[0.8125rem] text-muted-foreground">
         Crawled {when(audit.finished_at)} · {full(audit.pages_crawled)} of up to {full(audit.max_pages)} pages{audit.javascript ? " with JavaScript" : ""}
         {s.stop_reason === "limit_exceeded" && " · the page limit was reached, so the site has more pages"}
       </p>
-      <div className="grid gap-8 xl:grid-cols-[1fr_22rem]">
-        <section className="flex min-w-0 flex-col gap-3">
-          <SectionTitle action={<Segmented label="Severity" value={severity} onChange={(v) => setSeverity(v as "" | Severity)} options={[{ value: "", label: "All" }, { value: "error", label: "Errors" }, { value: "warning", label: "Warnings" }, { value: "notice", label: "Notices" }]} />}>
-            Issues
-          </SectionTitle>
+      <div className="grid gap-4 xl:grid-cols-[1fr_22rem]">
+        <Panel title="Issues" action={<Segmented label="Severity" value={severity} onChange={(v) => setSeverity(v as "" | Severity)} options={[{ value: "", label: "All" }, { value: "error", label: "Errors" }, { value: "warning", label: "Warnings" }, { value: "notice", label: "Notices" }]} />}>
           {issues.length ? (
             <ul className="flex flex-col">
               {issues.map((i) => (
@@ -161,9 +158,8 @@ function Results({ audit, navigate, projectId }: { audit: Audit; navigate: Navig
             <Button variant="secondary" onClick={() => open("non-indexable")}>Not indexable</Button>
             <Button variant="secondary" onClick={() => open("duplicate-titles")}>Duplicate titles</Button>
           </div>
-        </section>
-        <section className="flex flex-col gap-3">
-          <SectionTitle hint={[s.server, s.cms].filter(Boolean).join(" · ") || undefined}>Whole site</SectionTitle>
+        </Panel>
+        <Panel title="Whole site" hint={[s.server, s.cms].filter(Boolean).join(" · ") || undefined}>
           <ul className="flex flex-col text-[0.8125rem]">
             {checks.map((c) => {
               const value = s.site[c.key];
@@ -182,7 +178,7 @@ function Results({ audit, navigate, projectId }: { audit: Audit; navigate: Navig
               </li>
             )}
           </ul>
-        </section>
+        </Panel>
       </div>
     </>
   );
@@ -190,8 +186,7 @@ function Results({ audit, navigate, projectId }: { audit: Audit; navigate: Navig
 
 function PastAudits({ audits, current, projectId, navigate }: { audits: Audit[]; current?: string; projectId: string; navigate: Navigate }) {
   return (
-    <section className="flex flex-col gap-3">
-      <SectionTitle>Earlier audits</SectionTitle>
+    <Panel title="Earlier audits">
       <Table<Audit>
         columns={[
           { key: "started_at", label: "Started", render: (a) => <span className={cn(a.id === current && "font-medium")}>{when(a.started_at)}</span> },
@@ -203,7 +198,7 @@ function PastAudits({ audits, current, projectId, navigate }: { audits: Audit[];
         rowKey={(a) => a.id}
         onRow={(a) => a.status === "done" && navigate(link("/audit", { project: projectId, audit: a.id }))}
       />
-    </section>
+    </Panel>
   );
 }
 

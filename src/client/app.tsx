@@ -106,7 +106,7 @@ export function App() {
           <div className="relative flex shrink-0">
             <AppNav title="SEO research" icon="search" groups={groups} active={activeFor(route)} onNavigate={(item) => navigate(item.href ?? "/")} />
           </div>
-          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
             {route.name === "home" && <DashboardPage navigate={navigate} />}
             {route.name === "site" && <SiteExplorerPage route={route} navigate={navigate} />}
             {route.name === "keywords" && <KeywordsPage route={route} navigate={navigate} />}

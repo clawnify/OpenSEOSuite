@@ -4,7 +4,7 @@ import { useLoad } from "@/hooks/use-load";
 import { link, type Navigate, type Route } from "@/hooks/use-router";
 import { full, usd, when } from "@/lib/format";
 import { ReportGate, useDebounced, useReport, useView } from "@/components/report";
-import { n, PageBody, PageHeader, Pager, SectionTitle, Table, type Column } from "@/components/shared";
+import { n, PageBody, PageHeader, Pager, Panel, Table, type Column } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -50,9 +50,8 @@ export function BatchPage({ route, navigate }: { route: BatchRoute; navigate: Na
     <>
       <PageHeader title="Batch analysis" meta={subject ? `${subject.split("\n").length} domains` : undefined} />
       <PageBody>
-        <div className="grid gap-8 xl:grid-cols-[22rem_1fr]">
-          <section className="flex flex-col gap-3">
-            <SectionTitle hint={`Up to ${full(MAX)} domains, one per line or separated by commas.`}>Compare domains</SectionTitle>
+        <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
+          <Panel title="Compare domains" hint={`Up to ${full(MAX)} domains, one per line or separated by commas.`}>
             <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={10} placeholder={"example.com\nrival.com\nanother.org"} aria-label="Domains to compare" className="font-mono text-[0.8125rem]" />
             <div className="flex items-center justify-between gap-3">
               <span className="text-[0.8125rem] text-muted-foreground">
@@ -88,7 +87,7 @@ export function BatchPage({ route, navigate }: { route: BatchRoute; navigate: Na
                 </ul>
               </div>
             )}
-          </section>
+          </Panel>
           <section className="flex min-w-0 flex-col gap-3">
             {subject ? <Results subject={subject} navigate={navigate} onFetched={reload} /> : (
               <p className="pt-8 text-center text-[0.8125rem] text-muted-foreground">Paste domains to see each one's link strength, referring domains, organic keywords and traffic side by side.</p>

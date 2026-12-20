@@ -11,6 +11,7 @@
 
 @theme inline {
   --color-background: var(--background);
+  --color-canvas: var(--canvas);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -103,6 +104,7 @@
 /* ── Light (DESIGN.md default): warm canvas, ink action, coral accent ─── */
 :root {
   --background: oklch(1 0 0);
+  --canvas: oklch(0.955 0.004 85);              /* the page under the cards: white cards sit one tonal step up */
   --foreground: oklch(0.22 0.002 85);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.22 0.002 85);
@@ -132,7 +134,7 @@
   --input: oklch(1 0 0);               /* filled inputs, no outline */
   --ring: oklch(0.22 0.002 85);                 /* focus is ink, never the app's hue: coral reads as an error */
   --ring-halo: oklch(0.94 0.006 85);
-  --sidebar: oklch(0.975 0.002 85);
+  --sidebar: oklch(0.955 0.004 85);           /* the canvas: navigation sits on the page, the content rises above it */
   --sidebar-foreground: oklch(0.22 0.002 85);
   --sidebar-accent: oklch(0.955 0.013 15.7056);
   --sidebar-accent-foreground: oklch(0.44 0.123 15.7056);
@@ -163,6 +165,7 @@
 
 /* ── Dark: tonal ladder carries the hierarchy, shadows off ─────────────── */
 .dark {
+  --canvas: oklch(0.15 0.002 85);
   --background: oklch(0.17 0.002 85);
   --foreground: oklch(0.95 0.002 85);
   --card: oklch(0.2 0.002 85);
@@ -193,7 +196,7 @@
   --input: oklch(0.2 0.002 85);
   --ring: oklch(0.95 0.002 85);
   --ring-halo: oklch(0.3 0.003 85);
-  --sidebar: oklch(0.25 0.003 85);
+  --sidebar: oklch(0.15 0.002 85);            /* the dark canvas */
   --sidebar-foreground: oklch(0.95 0.002 85);
   --sidebar-accent: oklch(0.27 0.049 15.7056);
   --sidebar-accent-foreground: oklch(0.82 0.056 15.7056);

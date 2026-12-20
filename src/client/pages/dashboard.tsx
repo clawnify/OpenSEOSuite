@@ -65,7 +65,7 @@ function FirstRun({ connected, projects, onAdd, navigate }: { connected: boolean
     { done: projects.some((p) => p.audit), title: "Audit your site", detail: "A crawl checks every page for broken links, missing titles and what search engines cannot index. 500 pages cost about $0.08.", action: first && !first.audit ? <Button variant="secondary" onClick={() => navigate(link("/audit", { project: first.id }))}>Run an audit</Button> : null },
   ];
   return (
-    <section aria-labelledby="first-run" className="flex max-w-2xl flex-col gap-4">
+    <section aria-labelledby="first-run" className="flex max-w-2xl flex-col gap-4 rounded-md bg-card p-4 shadow-edge md:p-5">
       <div>
         <h2 id="first-run" className="text-[1.0625rem] font-semibold">Get set up</h2>
         <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">Keyword research, any site's backlinks and traffic, rank tracking and audits, paid per request on your own DataForSEO account.</p>

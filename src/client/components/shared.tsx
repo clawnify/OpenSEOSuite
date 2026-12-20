@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn, colorClasses, type ColorToken } from "@/lib/utils";
 import { compact, signed } from "@/lib/format";
@@ -40,32 +40,26 @@ export function EmptyState({ title, detail, action }: { title: string; detail?: 
   );
 }
 
-/** A section heading inside a page. */
-export function SectionTitle({ children, action, hint }: { children: ReactNode; action?: ReactNode; hint?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0">
-        <h2 className="text-[1.0625rem] font-semibold">{children}</h2>
-        {hint && <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{hint}</p>}
-      </div>
-      {action}
-    </div>
-  );
-}
-
 /** The scrolling body of a page. */
 export function PageBody({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 py-6 md:px-6", className)}>{children}</div>;
+  return <div className={cn("flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-6 md:px-6", className)}>{children}</div>;
 }
+
+/** True inside a white card, so a table there stays bare instead of drawing a card of its own. */
+const InCard = createContext(false);
 
 /** A white card: an inset ring at the large radius. */
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={cn("rounded-md bg-card p-4 shadow-edge md:p-5", className)}>{children}</section>;
+  return (
+    <InCard.Provider value>
+      <section className={cn("rounded-md bg-card p-4 shadow-edge md:p-5", className)}>{children}</section>
+    </InCard.Provider>
+  );
 }
 
 /** A number tile: value first, its label under it, then the change and the trend. */
 export function Tile({
-  label, value, change, changeLabel, trend, invertTrend, hint, tone,
+  label, value, change, changeLabel, trend, invertTrend, hint, tone, bare,
 }: {
   label: string;
   value: ReactNode;
@@ -75,10 +69,12 @@ export function Tile({
   invertTrend?: boolean;
   hint?: string;
   tone?: "success" | "danger" | "info";
+  /** Inside a MetricStrip: no edge of its own, the strip's hairlines divide it. */
+  bare?: boolean;
 }) {
   const tint = tone === "success" ? "bg-success-tint" : tone === "danger" ? "bg-destructive-tint" : tone === "info" ? "bg-info-tint" : "bg-card";
   const body = (
-    <div className={cn("flex min-w-0 flex-col gap-0.5 rounded-md px-3.5 py-3 shadow-edge", tint)}>
+    <div className={cn("flex min-w-0 flex-col gap-0.5", bare ? "px-4 py-3.5 md:px-5" : "rounded-md px-3.5 py-3 shadow-edge", tint)}>
       <span className="tabular truncate text-xl font-semibold tracking-[-0.01em]">{value}</span>
       <span className="truncate text-[0.8125rem] text-muted-foreground">{label}</span>
       <span className="flex h-4 items-center text-[0.75rem]">
@@ -103,6 +99,57 @@ export function Tile({
       </TooltipTrigger>
       <TooltipContent>{hint}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** One white strip of figures on the canvas, split by hairlines rather than boxed one by one. */
+export function MetricStrip({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("grid grid-cols-2 overflow-hidden rounded-md bg-card shadow-edge md:grid-cols-3 xl:grid-cols-6 [&>*]:-ml-px [&>*]:-mt-px [&>*]:border-l [&>*]:border-t [&>*]:border-rule", className)}>
+      {children}
+    </div>
+  );
+}
+
+/** A white card on the canvas with its title row ruled off from the content. */
+export function Panel({ title, hint, action, children, className }: { title: ReactNode; hint?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <InCard.Provider value>
+    <section className={cn("flex min-w-0 flex-col rounded-md bg-card shadow-edge", className)}>
+      <header className="flex items-start justify-between gap-3 border-b border-rule px-4 py-3 md:px-5">
+        <div className="min-w-0">
+          <h2 className="text-[0.9375rem] font-semibold">{title}</h2>
+          {hint && <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{hint}</p>}
+        </div>
+        {action}
+      </header>
+      <div className="flex flex-col gap-3 p-4 md:p-5">{children}</div>
+    </section>
+    </InCard.Provider>
+  );
+}
+
+/** Ranges as rows: each row carries a tint bar as long as its share of the largest value. */
+export function ShareRows({ rows, format }: { rows: { label: string; value: number }[]; format: (v: number) => string }) {
+  const total = rows.reduce((sum, r) => sum + r.value, 0);
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return (
+    <div className="flex flex-col text-[0.8125rem]">
+      <div className="flex h-7 items-center justify-between border-b border-border px-2 text-muted-foreground">
+        <span>Range</span>
+        <span className="flex gap-4"><span>Keywords</span><span className="w-10 text-right">Share</span></span>
+      </div>
+      {rows.map((r) => (
+        <div key={r.label} className="relative flex h-8 items-center justify-between border-b border-rule px-2 last:border-b-0">
+          <span aria-hidden className="absolute inset-y-1 left-0 rounded-sm bg-info-tint" style={{ width: `${(r.value / max) * 100}%` }} />
+          <span className="relative">{r.label}</span>
+          <span className="tabular relative flex gap-4">
+            <span>{format(r.value)}</span>
+            <span className="w-10 text-right text-muted-foreground">{total ? Math.round((r.value / total) * 100) : 0}%</span>
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -136,9 +183,10 @@ export function Table<R>({
   onRow?: (row: R) => void;
   empty?: ReactNode;
 }) {
+  const inCard = useContext(InCard);
   if (!rows.length && empty) return <>{empty}</>;
   return (
-    <div className="overflow-x-auto">
+    <div className={cn("overflow-x-auto", !inCard && "rounded-md bg-card px-4 shadow-edge")}>
       <table className="w-full text-[0.8125rem] leading-5">
         <thead>
           <tr className="border-b border-border text-left text-muted-foreground">
@@ -160,7 +208,7 @@ export function Table<R>({
         <tbody>
           {rows.map((r, i) => (
             <tr key={rowKey(r, i)} onClick={onRow ? () => onRow(r) : undefined}
-              className={cn("border-b border-rule transition-colors hover:bg-secondary/60", onRow && "cursor-pointer")}>
+              className={cn("border-b border-rule transition-colors last:border-b-0 hover:bg-secondary/60", onRow && "cursor-pointer")}>
               {columns.map((c) => (
                 <td key={c.key} className={cn("h-8 max-w-[28rem] truncate px-3 py-1 first:pl-0 last:pr-0", c.numeric && "tabular text-right", c.className)}>{c.render(r)}</td>
               ))}
@@ -289,7 +337,7 @@ export function SubjectForm({ value, placeholder, label, onSubmit, children }: {
         defaultValue={value}
         placeholder={placeholder}
         aria-label={label}
-        className="h-7 min-w-0 flex-1 rounded-sm bg-secondary px-2.5 text-sm outline-none placeholder:text-faint focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring md:w-64"
+        className="h-7 min-w-0 flex-1 rounded-sm bg-card px-2.5 shadow-edge text-sm outline-none placeholder:text-faint focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring md:w-64"
       />
       {children}
       <button type="submit" className="sr-only">
@@ -307,7 +355,7 @@ export function Filter({ value, onChange, placeholder }: { value: string; onChan
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
       aria-label={placeholder}
-      className="h-7 w-full max-w-xs rounded-sm bg-secondary px-2.5 text-[0.8125rem] outline-none placeholder:text-faint focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring"
+      className="h-7 w-full max-w-xs rounded-sm bg-card px-2.5 shadow-edge text-[0.8125rem] outline-none placeholder:text-faint focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring"
     />
   );
 }

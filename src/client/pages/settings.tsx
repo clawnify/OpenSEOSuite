@@ -4,7 +4,7 @@ import { useApp } from "@/context";
 import { useLoad } from "@/hooks/use-load";
 import { full, usd, when } from "@/lib/format";
 import { MarketPicker } from "@/components/market";
-import { PageBody, PageHeader, Pager, SectionTitle, Skeleton, Table, Tile, Tiles } from "@/components/shared";
+import { PageBody, PageHeader, Pager, Panel, Skeleton, Table, Tile, Tiles } from "@/components/shared";
 import { Segmented, Select } from "@/components/ui/select";
 import type { Settings } from "@/types";
 
@@ -47,8 +47,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Settings" />
       <PageBody className="max-w-3xl">
-        <section className="flex flex-col gap-3">
-          <SectionTitle hint="Reports are paid from your own DataForSEO account, per request.">DataForSEO</SectionTitle>
+        <Panel title="DataForSEO" hint="Reports are paid from your own DataForSEO account, per request.">
           {d.connected ? (
             <Tiles className="md:grid-cols-4">
               <Tile label="Balance" value={usd(d.balance)} tone={d.balance !== null && d.balance < 1 ? "danger" : undefined} hint="Top up at app.dataforseo.com" />
@@ -63,10 +62,9 @@ export function SettingsPage() {
           )}
           {d.login && <p className="text-[0.8125rem] text-muted-foreground">Signed in as {d.login}.</p>}
           {status.last_error && <p className="rounded-sm bg-destructive-tint px-3 py-2 text-[0.8125rem] text-destructive">The last background run stopped: {status.last_error}</p>}
-        </section>
+        </Panel>
 
-        <section className="flex flex-col">
-          <SectionTitle>Defaults</SectionTitle>
+        <Panel title="Defaults">
           <Row label="Market" hint="The country and language reports use unless you pick another.">
             <MarketPicker loc={s.location_code} lang={s.language_code} onChange={(location_code, language_code) => void save({ location_code, language_code })} />
           </Row>
@@ -74,10 +72,9 @@ export function SettingsPage() {
             <Select label="Ask before spending more than" value={String(s.confirm_over)} onChange={(v) => void save({ confirm_over: Number(v) })}
               options={[{ value: "0", label: "Always ask" }, { value: "0.1", label: "$0.10" }, { value: "0.5", label: "$0.50" }, { value: "1", label: "$1" }, { value: "5", label: "$5" }]} />
           </Row>
-        </section>
+        </Panel>
 
-        <section className="flex flex-col">
-          <SectionTitle>Rank tracking</SectionTitle>
+        <Panel title="Rank tracking">
           <Row label="Check positions" hint="Each check of a keyword costs $0.0006 per 10 results looked at.">
             <Segmented label="Check positions" value={s.rank_cadence} onChange={(v) => void save({ rank_cadence: v as Settings["rank_cadence"] })}
               options={[{ value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }, { value: "off", label: "Paused" }]} />
@@ -90,10 +87,9 @@ export function SettingsPage() {
             <Segmented label="Weekly site snapshot" value={s.snapshot_cadence} onChange={(v) => void save({ snapshot_cadence: v as Settings["snapshot_cadence"] })}
               options={[{ value: "weekly", label: "Weekly" }, { value: "off", label: "Off" }]} />
           </Row>
-        </section>
+        </Panel>
 
-        <section className="flex flex-col">
-          <SectionTitle>Site audits</SectionTitle>
+        <Panel title="Site audits">
           <Row label="Pages per audit" hint="The default when you run an audit; you can change it each time.">
             <Select label="Pages per audit" value={String(s.audit_max_pages)} onChange={(v) => void save({ audit_max_pages: Number(v) })}
               options={[100, 500, 1000, 5000, 25000].map((n) => ({ value: String(n), label: `${full(n)} pages`, hint: `up to ${usd(n * 0.00015)}` }))} />
@@ -102,10 +98,9 @@ export function SettingsPage() {
             <Segmented label="Render JavaScript" value={s.audit_javascript ? "on" : "off"} onChange={(v) => void save({ audit_javascript: v === "on" })}
               options={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]} />
           </Row>
-        </section>
+        </Panel>
 
-        <section className="flex flex-col gap-3">
-          <SectionTitle hint="Every request this app paid DataForSEO for, newest first.">Spend</SectionTitle>
+        <Panel title="Spend" hint="Every request this app paid DataForSEO for, newest first.">
           {!spend ? (
             <Skeleton rows={5} />
           ) : (
@@ -124,7 +119,7 @@ export function SettingsPage() {
               <Pager page={spend.page} limit={spend.limit} total={spend.total} onPage={setPage} />
             </>
           )}
-        </section>
+        </Panel>
       </PageBody>
     </>
   );

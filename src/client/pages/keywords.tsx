@@ -7,7 +7,7 @@ import { Bars } from "@/components/charts";
 import { ReportGate, useDebounced, useReport, useView } from "@/components/report";
 import { MarketPicker } from "@/components/market";
 import {
-  Chip, Difficulty, EmptyState, Filter, Intent, n, Out, PageBody, PageHeader, Pager, SectionTitle, SubjectForm, SubNav, Table, Tile, Tiles, Toolbar, type Column,
+  Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, SubjectForm, SubNav, Table, Tile, Toolbar, type Column,
 } from "@/components/shared";
 import { Select } from "@/components/ui/select";
 import type { KeywordRow, KeywordSummary } from "@/types";
@@ -90,8 +90,7 @@ function Start({ navigate }: { navigate: Navigate }) {
       {!seen.length ? (
         <EmptyState title="Research a keyword" detail="Type a keyword above to see its monthly searches, how hard it is to rank for, who ranks now, and the related terms people search." />
       ) : (
-        <section className="flex flex-col gap-3">
-          <SectionTitle hint="Opening a saved report is free.">Keywords you looked up</SectionTitle>
+        <Panel title="Keywords you looked up" hint="Opening a saved report is free.">
           <ul className="flex flex-col">
             {seen.map((r) => (
               <li key={r.id} className="border-b border-rule last:border-0">
@@ -102,7 +101,7 @@ function Start({ navigate }: { navigate: Navigate }) {
               </li>
             ))}
           </ul>
-        </section>
+        </Panel>
       )}
     </PageBody>
   );
@@ -124,18 +123,17 @@ function Overview({ q, market, open, navigate }: { q: string; market: { loc?: nu
             {!m ? (
               <p className="text-[0.8125rem] text-muted-foreground">DataForSEO has no search volume for “{q}” in this market: almost nobody searches it, or it is spelled differently.</p>
             ) : (
-              <Tiles className="md:grid-cols-3 xl:grid-cols-6">
-                <Tile label="Monthly searches" value={compact(m.volume)} hint="Average over the last 12 months" />
-                <Tile label={`Difficulty · ${kdLabel(m.kd)}`} value={m.kd ?? "–"} hint="How hard it is to reach Google's top 10, from 0 to 100" />
-                <Tile label="Cost per click" value={money(m.cpc)} hint="What advertisers pay per click on Google ads" />
-                <Tile label="Search intent" value={m.intent ? m.intent[0].toUpperCase() + m.intent.slice(1) : "–"} />
-                <Tile label="Linking domains" value={compact(m.ref_domains)} hint="How many sites link to the average page in the top 10" />
-                <Tile label="Year over year" value={m.trend === null ? "–" : `${m.trend > 0 ? "+" : ""}${m.trend}%`} />
-              </Tiles>
+              <MetricStrip>
+                <Tile bare label="Monthly searches" value={compact(m.volume)} hint="Average over the last 12 months" />
+                <Tile bare label={`Difficulty · ${kdLabel(m.kd)}`} value={m.kd ?? "–"} hint="How hard it is to reach Google's top 10, from 0 to 100" />
+                <Tile bare label="Cost per click" value={money(m.cpc)} hint="What advertisers pay per click on Google ads" />
+                <Tile bare label="Search intent" value={m.intent ? m.intent[0].toUpperCase() + m.intent.slice(1) : "–"} />
+                <Tile bare label="Linking domains" value={compact(m.ref_domains)} hint="How many sites link to the average page in the top 10" />
+                <Tile bare label="Year over year" value={m.trend === null ? "–" : `${m.trend > 0 ? "+" : ""}${m.trend}%`} />
+              </MetricStrip>
             )}
-            <div className="grid gap-8 lg:grid-cols-[1fr_20rem]">
-              <section className="flex min-w-0 flex-col gap-3">
-                <SectionTitle hint={s.checked_at ? `Google's results as of ${when(s.checked_at)}` : undefined}>Who ranks</SectionTitle>
+            <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
+              <Panel title="Who ranks" hint={s.checked_at ? `Google's results as of ${when(s.checked_at)}` : undefined}>
                 {s.serp_note && <p className="text-[0.8125rem] text-muted-foreground">Google's results page could not be read: {s.serp_note}</p>}
                 {s.features.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
@@ -158,13 +156,12 @@ function Overview({ q, market, open, navigate }: { q: string; market: { loc?: nu
                   empty={<p className="text-[0.8125rem] text-muted-foreground">No results page saved for this keyword.</p>}
                 />
                 <Pager page={a.page} limit={a.limit} total={a.total} onPage={(page) => set({ page })} />
-              </section>
+              </Panel>
               <aside className="flex flex-col gap-6">
                 {months.length > 0 && (
-                  <section className="flex flex-col gap-3">
-                    <SectionTitle>Searches by month</SectionTitle>
+                  <Panel title="Searches by month">
                     <Bars items={months.map((x) => ({ label: x.month, value: x.volume }))} format={(v) => full(v)} height={90} />
-                  </section>
+                  </Panel>
                 )}
                 {m && m.cluster !== q && (
                   <p className="text-[0.8125rem] text-muted-foreground">
@@ -185,8 +182,7 @@ function SerpHistory({ history }: { history: KeywordSummary["history"] }) {
   const dates = history.dates;
   const rows = history.rows.slice(0, 15);
   return (
-    <section className="flex flex-col gap-3">
-      <SectionTitle hint="Where each site stood on Google's results page at each snapshot DataForSEO keeps">Ranking history</SectionTitle>
+    <Panel title="Ranking history" hint="Where each site stood on Google's results page at each snapshot DataForSEO keeps">
       <Table
         columns={[
           { key: "domain", label: "Site", render: (r) => <span className="font-medium">{r.domain}</span> },
@@ -204,7 +200,7 @@ function SerpHistory({ history }: { history: KeywordSummary["history"] }) {
         rows={rows}
         rowKey={(r) => r.domain}
       />
-    </section>
+    </Panel>
   );
 }
 

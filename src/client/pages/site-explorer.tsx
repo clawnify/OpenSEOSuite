@@ -6,7 +6,7 @@ import { Bars } from "@/components/charts";
 import { ReportGate, useDebounced, useReport, useView } from "@/components/report";
 import { MarketPicker } from "@/components/market";
 import {
-  Chip, Difficulty, EmptyState, Filter, Intent, n, Out, PageBody, PageHeader, Pager, Pill, SectionTitle, SubjectForm, SubNav, Table, Tile, Tiles, Toolbar, type Column,
+  Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, Pill, ShareRows, SubjectForm, SubNav, Table, Tile, Toolbar, type Column,
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -74,8 +74,7 @@ function Start({ navigate }: { navigate: Navigate }) {
       {!seen.length ? (
         <EmptyState title="Look up any site" detail="Type a domain above to see its search traffic, the keywords and pages that bring it, its competitors and every site that links to it." />
       ) : (
-        <section className="flex flex-col gap-3">
-          <SectionTitle hint="Opening a saved report is free.">Sites you looked up</SectionTitle>
+        <Panel title="Sites you looked up" hint="Opening a saved report is free.">
           <ul className="flex flex-col">
             {seen.map((r) => (
               <li key={r.id} className="border-b border-rule last:border-0">
@@ -86,7 +85,7 @@ function Start({ navigate }: { navigate: Navigate }) {
               </li>
             ))}
           </ul>
-        </section>
+        </Panel>
       )}
     </PageBody>
   );
@@ -136,20 +135,20 @@ function Overview({ target, market, navigate }: { target: string; market: Market
         const b = report.summary.backlinks;
         return (
           <>
-            <Tiles className="md:grid-cols-3 xl:grid-cols-6">
-              <Tile label="Domain rank" value={compact(b?.rank)} hint="DataForSEO's link strength score, 0 to 1,000" />
-              <Tile label="Referring domains" value={compact(b?.referring_domains)} />
-              <Tile label="Backlinks" value={compact(b?.backlinks)} />
-              <Tile label="Organic keywords" value={compact(o?.keywords)} hint="Keywords this site ranks for in the top 100 on Google" />
-              <Tile label="Organic traffic" value={compact(o?.traffic)} hint="Estimated monthly visits from Google search" />
-              <Tile label="Traffic value" value={money(o?.value)} hint="What that traffic would cost as Google ads, per month" />
-            </Tiles>
+            <div className="flex flex-col gap-4">
+            <MetricStrip>
+              <Tile bare label="Domain rank" value={compact(b?.rank)} hint="DataForSEO's link strength score, 0 to 1,000" />
+              <Tile bare label="Referring domains" value={compact(b?.referring_domains)} />
+              <Tile bare label="Backlinks" value={compact(b?.backlinks)} />
+              <Tile bare label="Organic keywords" value={compact(o?.keywords)} hint="Keywords this site ranks for in the top 100 on Google" />
+              <Tile bare label="Organic traffic" value={compact(o?.traffic)} hint="Estimated monthly visits from Google search" />
+              <Tile bare label="Traffic value" value={money(o?.value)} hint="What that traffic would cost as Google ads, per month" />
+            </MetricStrip>
             {report.summary.backlinks_note && <p className="text-[0.8125rem] text-muted-foreground">{report.summary.backlinks_note}</p>}
-            <div className="grid gap-8 lg:grid-cols-2">
-              <section className="flex flex-col gap-3">
-                <SectionTitle hint="How many keywords sit in each band of Google's results">Keyword positions</SectionTitle>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Panel title="Keyword positions" hint="How many keywords sit in each band of Google's results">
                 {o ? (
-                  <Bars categories items={Object.entries(o.bands).map(([label, value]) => ({ label: label.replace("-", "–"), value }))} format={(v) => full(v)} height={100} />
+                  <ShareRows rows={Object.entries(o.bands).map(([label, value]) => ({ label: `Positions ${label.replace("-", "–")}`, value: value ?? 0 }))} format={(v) => full(v)} />
                 ) : (
                   <p className="text-[0.8125rem] text-muted-foreground">No organic keywords in this market.</p>
                 )}
@@ -161,12 +160,11 @@ function Overview({ target, market, navigate }: { target: string; market: Market
                     <Chip>Lost {full(o.lost)}</Chip>
                   </div>
                 )}
-              </section>
+              </Panel>
               <History target={target} market={market} />
             </div>
             {b && (
-              <section className="flex flex-col gap-3">
-                <SectionTitle>Links</SectionTitle>
+              <Panel title="Links">
                 <div className="flex flex-wrap gap-2">
                   <Chip>Nofollow domains {full(b.referring_domains_nofollow)}</Chip>
                   <Chip>Referring IPs {full(b.referring_ips)}</Chip>
@@ -176,8 +174,9 @@ function Overview({ target, market, navigate }: { target: string; market: Market
                   <Chip>Spam score {b.spam_score ?? "–"}</Chip>
                   {b.first_seen && <Chip>First link seen {when(b.first_seen)}</Chip>}
                 </div>
-              </section>
+              </Panel>
             )}
+            </div>
           </>
         );
       }}
@@ -190,8 +189,7 @@ function History({ target, market }: { target: string; market: Market }) {
   const state = useReport<{ month: string; traffic: number | null; keywords: number | null }, null>({ kind: "history", subject: target, ...market }, view, { auto: false });
   const a = state.answer;
   return (
-    <section className="flex flex-col gap-3">
-      <SectionTitle hint="Estimated monthly visits from Google over the last 12 months">Organic traffic</SectionTitle>
+    <Panel title="Organic traffic" hint="Estimated monthly visits from Google over the last 12 months">
       {a && !a.report && !state.fetching ? (
         <div className="flex flex-col items-start gap-2">
           <p className="text-[0.8125rem] text-muted-foreground">The 12-month history is a separate request.</p>
@@ -204,7 +202,7 @@ function History({ target, market }: { target: string; market: Market }) {
           {({ rows }) => <Bars items={rows.map((r) => ({ label: r.month, value: r.traffic }))} format={(v) => compact(v)} height={100} />}
         </ReportGate>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -290,7 +288,7 @@ function TopPages({ target, market }: { target: string; market: Market }) {
   return (
     <ReportGate state={state} emptyRows="No page of this site ranks in this market.">
       {(a) => (
-        <div className="grid gap-8 xl:grid-cols-[1fr_18rem]">
+        <div className="grid gap-4 xl:grid-cols-[1fr_18rem]">
           <div className="flex min-w-0 flex-col gap-3">
             <Toolbar right={a.report.available !== null ? `Top ${full(a.report.rows_saved)} of ${full(a.report.available)} pages` : undefined}>
               <Filter value={text} onChange={setText} placeholder="Filter pages" />
@@ -298,8 +296,7 @@ function TopPages({ target, market }: { target: string; market: Market }) {
             <Table columns={columns} rows={a.rows} rowKey={(r) => r.url} sort={view.sort} dir={view.dir} onSort={sortBy} empty={<EmptyState title="No page matches the filter" />} />
             <Pager page={a.page} limit={a.limit} total={a.total} onPage={(page) => set({ page })} />
           </div>
-          <section className="flex flex-col gap-3">
-            <SectionTitle hint="Traffic by top folder, from the pages above">Site structure</SectionTitle>
+          <Panel title="Site structure" hint="Traffic by top folder, from the pages above">
             <ul className="flex flex-col text-[0.8125rem]">
               {a.report.summary.structure.map((f) => (
                 <li key={f.folder} className="flex h-8 items-center justify-between gap-3 border-b border-rule last:border-0">
@@ -308,7 +305,7 @@ function TopPages({ target, market }: { target: string; market: Market }) {
                 </li>
               ))}
             </ul>
-          </section>
+          </Panel>
         </div>
       )}
     </ReportGate>
@@ -368,7 +365,7 @@ function WithCompetitors({ target, list, setList, max, what, children }: { targe
         ))}
         {list.length < max && (
           <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a competitor, e.g. rival.com" aria-label="Add a competitor"
-            className="h-7 w-56 rounded-sm bg-secondary px-2.5 text-[0.8125rem] outline-none placeholder:text-faint focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring" />
+            className="h-7 w-56 rounded-sm bg-card px-2.5 shadow-edge text-[0.8125rem] outline-none placeholder:text-faint focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring" />
         )}
       </form>
       {list.length ? children(list) : <EmptyState title={`Add a competitor to see the ${what}`} detail="The Competitors report lists the sites that share most of this site's keywords." />}

@@ -9,7 +9,7 @@ import { ago, full, money, pathOf, until, usd, when } from "@/lib/format";
 import { LineChart } from "@/components/charts";
 import { useDebounced } from "@/components/report";
 import {
-  Chip, Difficulty, EmptyState, Filter, Intent, n, Out, PageBody, PageHeader, Pager, Position, SectionTitle, Skeleton, Table, Tile, Tiles, Toolbar, type Column,
+  Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, Position, Skeleton, Table, Tile, Toolbar, type Column,
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -154,13 +154,13 @@ function Keywords({ project, navigate }: { project: ProjectCard; navigate: Navig
   ];
   return (
     <PageBody>
-      <Tiles className="md:grid-cols-5">
-        <Tile label="Tracked" value={full(b.total)} />
-        <Tile label="Positions 1–3" value={full(b["1-3"])} tone={b["1-3"] ? "success" : undefined} />
-        <Tile label="Positions 4–10" value={full(b["4-10"])} />
-        <Tile label="Positions 11–20" value={full(b["11-20"])} />
-        <Tile label={`Not in the top ${data.depth}`} value={full(b.none + b["21+"])} />
-      </Tiles>
+      <MetricStrip className="md:grid-cols-5 xl:grid-cols-5">
+        <Tile bare label="Tracked" value={full(b.total)} />
+        <Tile bare label="Positions 1–3" value={full(b["1-3"])} tone={b["1-3"] ? "success" : undefined} />
+        <Tile bare label="Positions 4–10" value={full(b["4-10"])} />
+        <Tile bare label="Positions 11–20" value={full(b["11-20"])} />
+        <Tile bare label={`Not in the top ${data.depth}`} value={full(b.none + b["21+"])} />
+      </MetricStrip>
       <div className="flex flex-col gap-3">
         <Toolbar
           right={
@@ -299,23 +299,21 @@ function KeywordDetail({ id, navigate }: { id: string; navigate: Navigate }) {
         </Tooltip>
       </PageHeader>
       <PageBody>
-        <Tiles>
-          <Tile label="Position now" value={k.position ?? (k.checked_at ? "–" : "…")} change={k.position !== null && k.previous_position !== null ? k.previous_position - k.position : null} changeLabel="since last check" />
-          <Tile label="Best position" value={k.best_position ?? "–"} />
-          <Tile label="Monthly searches" value={n(k.volume)} />
-          <Tile label="Difficulty" value={k.kd ?? "–"} />
-        </Tiles>
-        <section className="flex flex-col gap-3">
-          <SectionTitle hint={`${full(data.total)} checks · last ${ago(k.checked_at)}`}>Position over time</SectionTitle>
+        <MetricStrip className="md:grid-cols-4 xl:grid-cols-4">
+          <Tile bare label="Position now" value={k.position ?? (k.checked_at ? "–" : "…")} change={k.position !== null && k.previous_position !== null ? k.previous_position - k.position : null} changeLabel="since last check" />
+          <Tile bare label="Best position" value={k.best_position ?? "–"} />
+          <Tile bare label="Monthly searches" value={n(k.volume)} />
+          <Tile bare label="Difficulty" value={k.kd ?? "–"} />
+        </MetricStrip>
+        <Panel title="Position over time" hint={`${full(data.total)} checks · last ${ago(k.checked_at)}`}>
           {checks.length >= 2 ? (
             <LineChart points={checks.map((c) => ({ label: when(c.checked_at), value: c.position }))} format={(v) => String(Math.round(v))} invert />
           ) : (
             <p className="text-[0.8125rem] text-muted-foreground">The line appears after the second check.</p>
           )}
-        </section>
+        </Panel>
         {last && (
-          <section className="flex flex-col gap-3">
-            <SectionTitle hint={`Google's results at the last check, ${when(last.checked_at)}`}>Who ranks</SectionTitle>
+          <Panel title="Who ranks" hint={`Google's results at the last check, ${when(last.checked_at)}`}>
             {last.features.length > 0 && <div className="flex flex-wrap gap-1.5">{last.features.filter((f) => f !== "organic").map((f) => <Chip key={f}>{f.replace(/_/g, " ")}</Chip>)}</div>}
             <Table
               columns={[
@@ -330,7 +328,7 @@ function KeywordDetail({ id, navigate }: { id: string; navigate: Navigate }) {
               rows={last.top}
               rowKey={(r) => `${r.position}|${r.url}`}
             />
-          </section>
+          </Panel>
         )}
         {k.task_id && <p className="text-[0.8125rem] text-muted-foreground">A check is running now; the next result arrives within minutes.</p>}
         {!k.task_id && k.checked_at && cadence !== "off" && (
