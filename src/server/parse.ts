@@ -105,6 +105,8 @@ export interface KeywordRow {
   cluster: string;
   /** Search volume change over the last year, in percent. */
   trend: number | null;
+  /** The last 12 months of searches, oldest first, for the micro chart beside the change. */
+  months: (number | null)[];
   /** Average referring domains of the pages ranking on the first page. */
   ref_domains: number | null;
   words: number;
@@ -134,9 +136,23 @@ export function keywordRow(raw: unknown): KeywordRow | null {
     intents: arr(intent.foreign_intent).filter((x): x is string => typeof x === "string"),
     cluster: text(props.core_keyword) ?? keyword,
     trend: num(obj(info.search_volume_trend).yearly),
+    months: monthlySearches(info).slice(-12).map((m) => m.volume),
     ref_domains: round(num(backlinks.referring_main_domains) ?? num(backlinks.referring_domains)),
     words: keyword.trim().split(/\s+/).length,
   };
+}
+
+/** keyword_info.monthly_searches as { month: "2026-11", volume }, oldest first. */
+function monthlySearches(info: Record<string, unknown>): { month: string; volume: number | null }[] {
+  return arr(info.monthly_searches)
+    .map((m) => {
+      const o = obj(m);
+      const y = num(o.year);
+      const mo = num(o.month);
+      return y === null || mo === null ? null : { month: `${y}-${String(mo).padStart(2, "0")}`, volume: num(o.search_volume) };
+    })
+    .filter((m): m is { month: string; volume: number | null } => m !== null)
+    .sort((a, b) => a.month.localeCompare(b.month));
 }
 
 export interface KeywordDetail extends KeywordRow {
@@ -150,16 +166,7 @@ export function keywordDetail(raw: unknown): KeywordDetail | null {
   if (!row) return null;
   const outer = obj(raw);
   const k = Object.keys(obj(outer.keyword_data)).length ? obj(outer.keyword_data) : outer;
-  const monthly = arr(obj(k.keyword_info).monthly_searches)
-    .map((m) => {
-      const o = obj(m);
-      const y = num(o.year);
-      const mo = num(o.month);
-      return y === null || mo === null ? null : { month: `${y}-${String(mo).padStart(2, "0")}`, volume: num(o.search_volume) };
-    })
-    .filter((m): m is { month: string; volume: number | null } => m !== null)
-    .sort((a, b) => a.month.localeCompare(b.month))
-    .slice(-24);
+  const monthly = monthlySearches(obj(k.keyword_info)).slice(-24);
   const features = arr(obj(k.serp_info).serp_item_types).filter((x): x is string => typeof x === "string");
   return { ...row, monthly, serp_features: features };
 }

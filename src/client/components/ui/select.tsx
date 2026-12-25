@@ -8,6 +8,8 @@ export interface Option {
   value: string;
   label: string;
   hint?: string;
+  /** Drawn before the label, in the list and on the button (a flag). */
+  icon?: ReactNode;
 }
 
 /**
@@ -50,9 +52,12 @@ export function Select({
             className,
           )}
         >
-          <span className={cn("truncate", !current && "text-faint")}>
-            {prefix && <span className="text-muted-foreground">{prefix} </span>}
-            {current?.label ?? placeholder}
+          <span className={cn("inline-flex min-w-0 items-center gap-2", !current && "text-faint")}>
+            {current?.icon}
+            <span className="truncate">
+              {prefix && <span className="text-muted-foreground">{prefix} </span>}
+              {current?.label ?? placeholder}
+            </span>
           </span>
           <ChevronDown className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden />
         </button>
@@ -73,6 +78,7 @@ export function Select({
                 }}
                 className={cn(o.value === value && "bg-secondary font-medium")}
               >
+                {o.icon}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{o.label}</span>
                   {o.hint && <span className="block truncate text-[0.75rem] font-normal text-muted-foreground">{o.hint}</span>}

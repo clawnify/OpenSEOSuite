@@ -1,15 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useLoad } from "@/hooks/use-load";
 import { link, type Navigate, type Route } from "@/hooks/use-router";
 import { compact, full, money, pathOf, usd, when } from "@/lib/format";
-import { Bars } from "@/components/charts";
+import { monthName, TrendChart, type TrendSeries } from "@/components/charts";
 import { ReportGate, useDebounced, useReport, useView } from "@/components/report";
 import { MarketPicker } from "@/components/market";
 import {
   Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, Pill, ShareRows, SubjectForm, SubNav, Table, Tile, Toolbar, type Column,
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Segmented, Select } from "@/components/ui/select";
 import type { KeywordRow, OverviewSummary, ProjectCard, Row } from "@/types";
 
 type SiteRoute = Extract<Route, { name: "site" }>;
@@ -184,22 +186,85 @@ function Overview({ target, market, navigate }: { target: string; market: Market
   );
 }
 
+type MonthRow = { month: string; traffic: number | null; keywords: number | null; value: number | null };
+
+const SERIES = [
+  { id: "traffic", label: "Traffic", hint: "Estimated monthly visits from Google" },
+  { id: "value", label: "Value", hint: "What that traffic would cost as Google ads" },
+  { id: "keywords", label: "Keywords", hint: "Keywords ranking in Google's top 100" },
+] as const;
+type SeriesId = (typeof SERIES)[number]["id"];
+
 function History({ target, market }: { target: string; market: Market }) {
   const { view } = useView({ limit: 24 });
-  const state = useReport<{ month: string; traffic: number | null; keywords: number | null }, null>({ kind: "history", subject: target, ...market }, view, { auto: false });
+  const state = useReport<MonthRow, null>({ kind: "history", subject: target, ...market }, view, { auto: false });
+  const [metric, setMetric] = useState<SeriesId>("traffic");
+  const [table, setTable] = useState(false);
   const a = state.answer;
+  const hint = SERIES.find((x) => x.id === metric)?.hint;
+  const switcher = <Segmented label="Measure" value={metric} onChange={(v) => setMetric(v as SeriesId)} options={SERIES.map((x) => ({ value: x.id, label: x.label }))} />;
   return (
-    <Panel title="Organic traffic" hint="Estimated monthly visits from Google over the last 12 months">
+    <Panel title="Organic performance" hint={hint} action={switcher}>
       {a && !a.report && !state.fetching ? (
         <div className="flex flex-col items-start gap-2">
-          <p className="text-[0.8125rem] text-muted-foreground">The 12-month history is a separate request.</p>
+          <p className="text-[0.8125rem] text-muted-foreground">The month-by-month history is a separate request.</p>
           <Button variant="secondary" onClick={() => void state.fetchNow({ ask: true })}>
             Load history · {usd(a.estimate ?? 0)}
           </Button>
         </div>
       ) : (
         <ReportGate state={state}>
-          {({ rows }) => <Bars items={rows.map((r) => ({ label: r.month, value: r.traffic }))} format={(v) => compact(v)} height={100} />}
+          {({ rows }) => {
+            const months = rows.map((r) => r.month);
+            const tick = (v: number) => compact(v).replace(/\.0(?=[KMB])/, "");
+            const series: TrendSeries[] = [
+              { key: "traffic", label: "Traffic", values: rows.map((r) => r.traffic), format: full, tick },
+              { key: "value", label: "Value", values: rows.map((r) => r.value), format: money, tick: (v) => `$${tick(v)}` },
+              { key: "keywords", label: "Keywords", values: rows.map((r) => r.keywords), format: full, tick },
+            ];
+            const s = series.find((x) => x.key === metric) ?? series[0];
+            const known = s.values.map((v, i) => [v, i] as const).filter((p): p is readonly [number, number] => p[0] !== null);
+            const last = known.at(-1);
+            const first = known[0];
+            const change = last && first && last !== first ? last[0] - first[0] : null;
+            return (
+              <>
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                  <span className="text-xl font-semibold tracking-[-0.01em]">{last ? s.format(last[0]) : "–"}</span>
+                  {last && <span className="text-[0.8125rem] text-muted-foreground">{monthName(months[last[1]])}</span>}
+                  {change !== null && first && (
+                    <span className={cn("tabular inline-flex items-center gap-0.5 text-[0.8125rem]", change > 0 ? "text-success" : change < 0 ? "text-destructive" : "text-muted-foreground")}>
+                      {change > 0 ? <ArrowUp className="size-3" aria-hidden /> : change < 0 ? <ArrowDown className="size-3" aria-hidden /> : null}
+                      {change === 0 ? "No change" : s.format(Math.abs(change))}
+                      <span className="text-muted-foreground"> since {monthName(months[first[1]])}</span>
+                    </span>
+                  )}
+                </div>
+                {table ? (
+                  <div className="max-h-[220px] overflow-auto">
+                    <table className="w-full text-[0.8125rem]">
+                      <thead className="text-left text-muted-foreground">
+                        <tr><th className="py-1 font-medium">Month</th>{series.map((x) => <th key={x.key} className="py-1 text-right font-medium">{x.label}</th>)}</tr>
+                      </thead>
+                      <tbody>
+                        {months.map((m, i) => (
+                          <tr key={m} className="border-t border-rule">
+                            <td className="py-1">{monthName(m)}</td>
+                            {series.map((x) => <td key={x.key} className="py-1 text-right tabular-nums">{x.values[i] === null ? "–" : x.format(x.values[i] as number)}</td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <TrendChart months={months} series={series} active={metric} />
+                )}
+                <button type="button" onClick={() => setTable((t) => !t)} className="self-start text-[0.8125rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                  {table ? "Show as chart" : "Show as table"}
+                </button>
+              </>
+            );
+          }}
         </ReportGate>
       )}
     </Panel>

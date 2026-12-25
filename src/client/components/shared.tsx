@@ -257,14 +257,25 @@ export function Intent({ value }: { value: string | null | undefined }) {
   return <Pill tone={INTENT_TONE[value] ?? "slate"}>{value[0].toUpperCase() + value.slice(1)}</Pill>;
 }
 
-/** Keyword difficulty: the number with a dot in its band's colour. */
+/** Keyword difficulty: the number on a tint, green to amber to orange to red as it gets harder; squarer than a status pill. */
 export function Difficulty({ kd }: { kd: number | null | undefined }) {
   if (kd === null || kd === undefined) return <span className="text-faint">–</span>;
-  const tone = kd < 15 ? "bg-success-solid" : kd < 30 ? "bg-warning-solid" : kd < 50 ? "bg-cat-1-solid" : "bg-destructive-solid";
+  const tone: ColorToken = kd < 15 ? "success" : kd < 30 ? "warning" : kd < 50 ? "c4" : "danger";
+  return <Pill tone={tone} className="tabular min-w-8 justify-center rounded-[0.3125rem] px-1.5">{kd}</Pill>;
+}
+
+/** A year's change in searches: a micro line of the last 12 months beside the percentage, green up and red down. */
+export function YearTrend({ change, months }: { change: number | null; months?: (number | null)[] }) {
+  const known = (months ?? []).filter((v): v is number => v !== null);
+  const line = known.length >= 2;
+  const label = line ? `Searches over the last 12 months, from ${known[0].toLocaleString()} to ${known[known.length - 1].toLocaleString()}` : undefined;
   return (
-    <span className="tabular inline-flex items-center justify-end gap-1.5">
-      {kd}
-      <span className={cn("size-1.5 rounded-full", tone)} aria-hidden />
+    // The number comes first so the row's text lines up with it; the line is drawn to its left.
+    <span className="flex flex-row-reverse items-center gap-2" title={label}>
+      <span className={cn("tabular min-w-[3.25rem] text-right", change === null ? "text-faint" : change > 0 ? "text-success" : change < 0 ? "text-destructive" : "")}>
+        {change === null ? "–" : `${change > 0 ? "+" : ""}${change}%`}
+      </span>
+      {line && <Sparkline values={months!} zero className="h-4 w-12 text-muted-foreground" />}
     </span>
   );
 }

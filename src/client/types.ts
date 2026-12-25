@@ -24,6 +24,8 @@ export interface Status {
 export interface Market {
   location_code: number;
   name: string;
+  /** Two-letter ISO country code, for the flag. */
+  iso: string | null;
   languages: { code: string; name: string }[];
 }
 
@@ -100,6 +102,8 @@ export interface KeywordRow {
   intents: string[];
   cluster: string;
   trend: number | null;
+  /** The last 12 months of searches, oldest first. Absent from reports saved before it was kept. */
+  months?: (number | null)[];
   ref_domains: number | null;
   words: number;
 }

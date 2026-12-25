@@ -7,7 +7,7 @@ import { Bars } from "@/components/charts";
 import { ReportGate, useDebounced, useReport, useView } from "@/components/report";
 import { MarketPicker } from "@/components/market";
 import {
-  Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, SubjectForm, SubNav, Table, Tile, Toolbar, type Column,
+  Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, SubjectForm, SubNav, Table, Tile, Toolbar, YearTrend, type Column,
 } from "@/components/shared";
 import { Select } from "@/components/ui/select";
 import type { KeywordRow, KeywordSummary } from "@/types";
@@ -220,7 +220,7 @@ function Ideas({ q, market, report, open }: { q: string; market: { loc?: number;
     { key: "volume", label: "Volume", numeric: true, sortable: true, render: (r) => n(r.volume) },
     { key: "kd", label: "KD", numeric: true, sortable: true, render: (r) => <Difficulty kd={r.kd} /> },
     { key: "cpc", label: "CPC", numeric: true, sortable: true, render: (r) => money(r.cpc) },
-    { key: "trend", label: "YoY", numeric: true, sortable: true, render: (r) => (r.trend === null ? "–" : `${r.trend > 0 ? "+" : ""}${r.trend}%`) },
+    { key: "trend", label: "YoY", numeric: true, sortable: true, render: (r) => <YearTrend change={r.trend} months={r.months} /> },
     { key: "cluster", label: "Cluster", className: "max-w-[12rem] text-muted-foreground", render: (r) => r.cluster },
   ];
   const hint =

@@ -34,6 +34,16 @@ test("a keyword row reads volume, difficulty, intent and cluster", () => {
   );
 });
 
+test("a keyword row keeps the last 12 months of searches, oldest first", () => {
+  // DataForSEO lists the newest month first; 14 months here, so the two oldest drop.
+  const monthly = Array.from({ length: 14 }, (_, i) => ({ year: i >= 12 ? 2025 : 2026, month: ((11 - i + 12) % 12) + 1, search_volume: 100 + i }));
+  const row = keywordRow({ keyword: "crm", keyword_info: { monthly_searches: monthly } })!;
+  assert.equal(row.months.length, 12);
+  assert.equal(row.months[11], 100);
+  assert.equal(row.months[0], 111);
+  assert.deepEqual(keywordRow({ keyword: "crm", keyword_info: {} })!.months, []);
+});
+
 test("clusters add up volume per core keyword", () => {
   const rows = [kw("a b", 100, "a"), kw("a c", 50, "a"), kw("d", 10)].map((x) => keywordRow(x)!);
   const c = clusters(rows);

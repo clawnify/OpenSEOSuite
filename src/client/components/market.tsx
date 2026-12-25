@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useApp } from "@/context";
 import { useLoad } from "@/hooks/use-load";
 import type { Market } from "@/types";
+import { Flag } from "./flag";
 import { Select } from "./ui/select";
 
 /**
@@ -16,7 +17,7 @@ export function MarketPicker({ loc, lang, onChange }: { loc?: number; lang?: str
   const options = useMemo(
     () =>
       (data?.markets ?? []).flatMap((m) =>
-        m.languages.map((l) => ({ value: `${m.location_code}:${l.code}`, label: m.languages.length > 1 ? `${m.name} · ${l.name}` : m.name, hint: m.languages.length > 1 ? undefined : l.name })),
+        m.languages.map((l) => ({ value: `${m.location_code}:${l.code}`, label: m.languages.length > 1 ? `${m.name} · ${l.name}` : m.name, hint: m.languages.length > 1 ? undefined : l.name, icon: <Flag iso={m.iso} /> })),
       ),
     [data],
   );

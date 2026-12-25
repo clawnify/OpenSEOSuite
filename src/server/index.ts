@@ -175,10 +175,18 @@ app.openapi(createRoute({
     // The list is free; it is kept for a month so the picker opens without asking DataForSEO.
     const cached = await get<{ data: string; fetched_at: string }>("SELECT data, fetched_at FROM reports WHERE kind = 'markets' ORDER BY fetched_at DESC LIMIT 1");
     let all = cached && Date.now() - Date.parse(cached.fetched_at) < 30 * 86_400_000 ? parseJson<Awaited<ReturnType<typeof markets>>>(cached.data, []) : null;
-    if (!all) {
-      all = await markets(c.env);
-      await run("DELETE FROM reports WHERE kind = 'markets'");
-      await run("INSERT INTO reports (id, kind, subject, cache_key, data) VALUES (?, 'markets', 'all', 'markets', ?)", [newId(), JSON.stringify(all)]);
+    // A list saved before markets carried their country code is fetched again, so flags show.
+    if (!all?.length || !("iso" in all[0])) {
+      const old = all?.length ? all : null;
+      try {
+        all = await markets(c.env);
+        await run("DELETE FROM reports WHERE kind = 'markets'");
+        await run("INSERT INTO reports (id, kind, subject, cache_key, data) VALUES (?, 'markets', 'all', 'markets', ?)", [newId(), JSON.stringify(all)]);
+      } catch (err) {
+        // The old list without flags beats no picker at all.
+        if (!old) throw err;
+        all = old;
+      }
     }
     const q = search.toLowerCase();
     const hits = q ? all.filter((m) => m.name.toLowerCase().includes(q)) : all;

@@ -154,16 +154,18 @@ export async function account(env: ConnectionsEnv): Promise<Account> {
 export interface Market {
   location_code: number;
   name: string;
+  /** Two-letter ISO country code. */
+  iso: string | null;
   languages: { code: string; name: string }[];
 }
 
 /** The countries and languages DataForSEO has keyword and ranking data for. Free. */
 export async function markets(env: ConnectionsEnv): Promise<Market[]> {
-  type Loc = { location_code: number; location_name: string; available_languages?: { language_code: string; language_name: string }[] };
+  type Loc = { location_code: number; location_name: string; country_iso_code?: string | null; available_languages?: { language_code: string; language_name: string }[] };
   const t = await fetchTask<Loc>(env, "/v3/dataforseo_labs/locations_and_languages");
   if (t.status_code !== 20000) throw explain(t.status_code, t.status_message);
   return (t.result ?? [])
-    .map((l) => ({ location_code: l.location_code, name: l.location_name, languages: (l.available_languages ?? []).map((x) => ({ code: x.language_code, name: x.language_name })) }))
+    .map((l) => ({ location_code: l.location_code, name: l.location_name, iso: l.country_iso_code ?? null, languages: (l.available_languages ?? []).map((x) => ({ code: x.language_code, name: x.language_name })) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
