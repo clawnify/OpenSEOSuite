@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLoad } from "@/hooks/use-load";
 import { link, type Navigate, type Route } from "@/hooks/use-router";
@@ -11,7 +11,7 @@ import {
   Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, Pill, ShareRows, SubjectForm, SubNav, Table, Tile, Toolbar, type Column,
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
-import { Segmented, Select } from "@/components/ui/select";
+import { Select } from "@/components/ui/select";
 import type { KeywordRow, OverviewSummary, ProjectCard, Row } from "@/types";
 
 type SiteRoute = Extract<Route, { name: "site" }>;
@@ -188,23 +188,57 @@ function Overview({ target, market, navigate }: { target: string; market: Market
 
 type MonthRow = { month: string; traffic: number | null; keywords: number | null; value: number | null };
 
+// A measure ticked on its own is orange. Ticked together, each has its own
+// colour, and traffic keeps orange: orange, blue and magenta stay apart for
+// colour-blind readers in both modes (checked 2026-12-25).
+const ALONE = { color: "text-cat-4-solid", swatch: "bg-cat-4-solid" };
 const SERIES = [
-  { id: "traffic", label: "Traffic", hint: "Estimated monthly visits from Google" },
-  { id: "value", label: "Value", hint: "What that traffic would cost as Google ads" },
-  { id: "keywords", label: "Keywords", hint: "Keywords ranking in Google's top 100" },
+  { id: "traffic", label: "Traffic", hint: "Estimated monthly visits from Google", color: "text-cat-4-solid", swatch: "bg-cat-4-solid" },
+  { id: "value", label: "Value", hint: "What that traffic would cost as Google ads", color: "text-cat-0-solid", swatch: "bg-cat-0-solid" },
+  { id: "keywords", label: "Keywords", hint: "Keywords ranking in Google's top 100", color: "text-cat-2-solid", swatch: "bg-cat-2-solid" },
 ] as const;
 type SeriesId = (typeof SERIES)[number]["id"];
 
 function History({ target, market }: { target: string; market: Market }) {
   const { view } = useView({ limit: 24 });
   const state = useReport<MonthRow, null>({ kind: "history", subject: target, ...market }, view, { auto: false });
-  const [metric, setMetric] = useState<SeriesId>("traffic");
+  const [on, setOn] = useState<SeriesId[]>(["traffic"]);
   const [table, setTable] = useState(false);
   const a = state.answer;
-  const hint = SERIES.find((x) => x.id === metric)?.hint;
-  const switcher = <Segmented label="Measure" value={metric} onChange={(v) => setMetric(v as SeriesId)} options={SERIES.map((x) => ({ value: x.id, label: x.label }))} />;
+  const hint = on.length === 1 ? SERIES.find((x) => x.id === on[0])?.hint : "Estimated from Google's results each month";
+  // One measure always stays on; the order follows SERIES so colours and axes never swap.
+  const flip = (id: SeriesId) => setOn((cur) => (cur.includes(id) ? (cur.length > 1 ? cur.filter((x) => x !== id) : cur) : SERIES.map((x) => x.id).filter((x) => x === id || cur.includes(x))));
+  const paint = (id: SeriesId) => (on.length === 1 ? ALONE : SERIES.find((x) => x.id === id)!);
+  const toggles = (
+    <div role="group" aria-label="Measures shown" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
+      {SERIES.map((x) => {
+        const ticked = on.includes(x.id);
+        return (
+          <button
+            key={x.id}
+            type="button"
+            role="checkbox"
+            aria-checked={ticked}
+            onClick={() => flip(x.id)}
+            className="group inline-flex h-7 items-center gap-1.5 rounded-sm text-[0.8125rem] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              className={cn(
+                "inline-flex size-4 items-center justify-center rounded-[0.25rem] text-white transition-colors",
+                ticked ? paint(x.id).swatch : "border border-border bg-card group-hover:border-muted-foreground",
+              )}
+              aria-hidden
+            >
+              {ticked && <Check className="size-3" strokeWidth={3} />}
+            </span>
+            <span className={ticked ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}>{x.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
   return (
-    <Panel title="Organic performance" hint={hint} action={switcher}>
+    <Panel title="Organic performance" hint={hint} action={toggles}>
       {a && !a.report && !state.fetching ? (
         <div className="flex flex-col items-start gap-2">
           <p className="text-[0.8125rem] text-muted-foreground">The month-by-month history is a separate request.</p>
@@ -217,26 +251,39 @@ function History({ target, market }: { target: string; market: Market }) {
           {({ rows }) => {
             const months = rows.map((r) => r.month);
             const tick = (v: number) => compact(v).replace(/\.0(?=[KMB])/, "");
+            const pick = paint;
             const series: TrendSeries[] = [
-              { key: "traffic", label: "Traffic", values: rows.map((r) => r.traffic), format: full, tick },
-              { key: "value", label: "Value", values: rows.map((r) => r.value), format: money, tick: (v) => `$${tick(v)}` },
-              { key: "keywords", label: "Keywords", values: rows.map((r) => r.keywords), format: full, tick },
+              { key: "traffic", label: "Traffic", values: rows.map((r) => r.traffic), format: full, tick, color: pick("traffic").color, swatch: pick("traffic").swatch },
+              { key: "value", label: "Value", values: rows.map((r) => r.value), format: money, tick: (v) => `$${tick(v)}`, color: pick("value").color, swatch: pick("value").swatch },
+              { key: "keywords", label: "Keywords", values: rows.map((r) => r.keywords), format: full, tick, color: pick("keywords").color, swatch: pick("keywords").swatch },
             ];
-            const s = series.find((x) => x.key === metric) ?? series[0];
-            const known = s.values.map((v, i) => [v, i] as const).filter((p): p is readonly [number, number] => p[0] !== null);
-            const last = known.at(-1);
-            const first = known[0];
-            const change = last && first && last !== first ? last[0] - first[0] : null;
+            const figures = series.filter((x) => on.includes(x.key as SeriesId)).map((s) => {
+              const known = s.values.map((v, i) => [v, i] as const).filter((p): p is readonly [number, number] => p[0] !== null);
+              const last = known.at(-1);
+              const first = known[0];
+              return { s, last, first, change: last && first && last !== first ? last[0] - first[0] : null };
+            });
+            const newest = figures.map((f) => f.last?.[1] ?? -1).reduce((m, i) => Math.max(m, i), -1);
+            const since = figures.map((f) => f.first?.[1] ?? Infinity).reduce((m, i) => Math.min(m, i), Infinity);
             return (
               <>
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                  <span className="text-xl font-semibold tracking-[-0.01em]">{last ? s.format(last[0]) : "–"}</span>
-                  {last && <span className="text-[0.8125rem] text-muted-foreground">{monthName(months[last[1]])}</span>}
-                  {change !== null && first && (
-                    <span className={cn("tabular inline-flex items-center gap-0.5 text-[0.8125rem]", change > 0 ? "text-success" : change < 0 ? "text-destructive" : "text-muted-foreground")}>
-                      {change > 0 ? <ArrowUp className="size-3" aria-hidden /> : change < 0 ? <ArrowDown className="size-3" aria-hidden /> : null}
-                      {change === 0 ? "No change" : s.format(Math.abs(change))}
-                      <span className="text-muted-foreground"> since {monthName(months[first[1]])}</span>
+                <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+                  {figures.map(({ s, last, change }) => (
+                    <div key={s.key} className="flex items-baseline gap-2">
+                      {figures.length > 1 && <span className={cn("h-0.5 w-3 self-center rounded-full", s.swatch)} aria-hidden />}
+                      <span className="text-xl font-semibold tracking-[-0.01em]">{last ? s.format(last[0]) : "–"}</span>
+                      {figures.length > 1 && <span className="text-[0.8125rem] text-muted-foreground">{s.label}</span>}
+                      {change !== null && (
+                        <span className={cn("tabular inline-flex items-center gap-0.5 text-[0.8125rem]", change > 0 ? "text-success" : change < 0 ? "text-destructive" : "text-muted-foreground")}>
+                          {change > 0 ? <ArrowUp className="size-3" aria-hidden /> : change < 0 ? <ArrowDown className="size-3" aria-hidden /> : null}
+                          {change === 0 ? "No change" : s.format(Math.abs(change))}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                  {newest >= 0 && (
+                    <span className="text-[0.8125rem] text-muted-foreground">
+                      {monthName(months[newest])}{Number.isFinite(since) && since < newest ? `, change since ${monthName(months[since])}` : ""}
                     </span>
                   )}
                 </div>
@@ -257,7 +304,7 @@ function History({ target, market }: { target: string; market: Market }) {
                     </table>
                   </div>
                 ) : (
-                  <TrendChart months={months} series={series} active={metric} />
+                  <TrendChart months={months} series={series} active={on} />
                 )}
                 <button type="button" onClick={() => setTable((t) => !t)} className="self-start text-[0.8125rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
                   {table ? "Show as chart" : "Show as table"}
