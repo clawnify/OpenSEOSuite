@@ -19,8 +19,14 @@ export const PRICE = {
   crawl: (pages: number, javascript: boolean) => pages * (javascript ? 0.0015 : 0.00015),
 };
 
-/** Tracking keywords: their volumes looked up once (700 a request), then each checked at `depth` results. */
+/** Looking up keywords' volume, difficulty, CPC and intent: DataForSEO takes 700 a request. */
+export function lookupCost(keywords: number): number {
+  if (!keywords) return 0;
+  return Math.ceil(keywords / 700) * PRICE.labs(0) + keywords * (PRICE.labs(1) - PRICE.labs(0));
+}
+
+/** Tracking keywords: their volumes looked up once, then each checked at `depth` results. */
 export function trackCost(keywords: number, depth: number): number {
   if (!keywords) return 0;
-  return Math.ceil(keywords / 700) * PRICE.labs(0) + keywords * (PRICE.labs(1) - PRICE.labs(0)) + keywords * PRICE.serpQueued(depth);
+  return lookupCost(keywords) + keywords * PRICE.serpQueued(depth);
 }

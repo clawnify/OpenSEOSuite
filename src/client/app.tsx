@@ -12,6 +12,7 @@ import { DashboardPage } from "./pages/dashboard";
 import { SiteExplorerPage } from "./pages/site-explorer";
 import { KeywordsPage } from "./pages/keywords";
 import { BatchPage } from "./pages/batch";
+import { ListsPage } from "./pages/lists";
 import { RanksPage } from "./pages/ranks";
 import { AuditPage } from "./pages/audit";
 import { SettingsPage } from "./pages/settings";
@@ -25,6 +26,7 @@ const RESEARCH: AppNavItem[] = [
   { id: "site", label: "Site explorer", href: "/site", icon: "globe", color: "blue" },
   { id: "keywords", label: "Keywords explorer", href: "/keywords", icon: "search", color: "violet" },
   { id: "batch", label: "Batch analysis", href: "/batch", icon: "layers", color: "sky" },
+  { id: "lists", label: "Keyword lists", href: "/lists", icon: "list", color: "pink" },
 ];
 const SITES: AppNavItem[] = [
   { id: "ranks", label: "Rank tracker", href: "/ranks", icon: "target", color: "green" },
@@ -111,6 +113,7 @@ export function App() {
             {route.name === "site" && <SiteExplorerPage route={route} navigate={navigate} />}
             {route.name === "keywords" && <KeywordsPage route={route} navigate={navigate} />}
             {route.name === "batch" && <BatchPage route={route} navigate={navigate} />}
+            {route.name === "lists" && <ListsPage route={route} navigate={navigate} />}
             {route.name === "ranks" && <RanksPage route={route} navigate={navigate} />}
             {route.name === "audit" && <AuditPage route={route} navigate={navigate} />}
             {route.name === "settings" && <SettingsPage />}

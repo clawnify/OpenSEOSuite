@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { Bars } from "@/components/charts";
 import { ReportGate, useDebounced, useReport, useView } from "@/components/report";
 import { MarketPicker } from "@/components/market";
+import { AddToListBar, useSelection } from "@/components/lists";
 import {
   Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, SubjectForm, SubNav, Table, Tile, Toolbar, YearTrend, type Column,
 } from "@/components/shared";
@@ -73,7 +74,7 @@ export function KeywordsPage({ route, navigate }: { route: KwRoute; navigate: Na
             ) : route.report === "clusters" ? (
               <Clusters q={q} market={market} />
             ) : (
-              <Ideas q={q} market={market} report={route.report} open={(k) => go({ q: k, report: "overview" })} />
+              <Ideas q={q} market={market} report={route.report} open={(k) => go({ q: k, report: "overview" })} navigate={navigate} />
             )}
           </PageBody>
         </>
@@ -206,7 +207,7 @@ function SerpHistory({ history }: { history: KeywordSummary["history"] }) {
 
 interface Cluster { name: string; keywords: number; volume: number; kd: number | null }
 
-function Ideas({ q, market, report, open }: { q: string; market: { loc?: number; lang?: string }; report: string; open: (k: string) => void }) {
+function Ideas({ q, market, report, open, navigate }: { q: string; market: { loc?: number; lang?: string }; report: string; open: (k: string) => void; navigate: Navigate }) {
   const source = report === "related" ? "related" : report === "ideas" ? "ideas" : "suggestions";
   const { view, set, sortBy } = useView({ sort: "volume", dir: "desc", questions: report === "questions" || undefined });
   const [rows, setRows] = useState("100");
@@ -214,6 +215,7 @@ function Ideas({ q, market, report, open }: { q: string; market: { loc?: number;
   const search = useDebounced(text);
   useEffect(() => set({ search: search || undefined }), [search, set]);
   const state = useReport<KeywordRow, { clusters: Cluster[]; questions: number }>({ kind: "keyword-ideas", subject: q, ...market, source, rows: Number(rows) }, view);
+  const sel = useSelection(state.answer?.report?.id);
   const columns: Column<KeywordRow>[] = [
     { key: "keyword", label: "Keyword", sortable: true, render: (r) => <span className="font-medium">{r.keyword}</span> },
     { key: "intent", label: "Intent", render: (r) => <Intent value={r.intent} /> },
@@ -242,11 +244,12 @@ function Ideas({ q, market, report, open }: { q: string; market: { loc?: number;
       <ReportGate state={state} emptyRows="No keyword ideas in this market.">
         {(a) => (
           <>
-            <p className="text-[0.8125rem] text-muted-foreground">
+            <AddToListBar report={a.report} picked={sel.picked} clear={sel.clear} navigate={navigate}>
               {hint} {a.report.available !== null ? `${full(a.report.rows_saved)} of ${full(a.report.available)} by volume.` : ""}
               {(view.search || view.intent || view.cluster || view.questions) && ` ${full(a.total)} match.`}
-            </p>
+            </AddToListBar>
             <Table columns={columns} rows={a.rows} rowKey={(r) => r.keyword} sort={view.sort} dir={view.dir} onSort={sortBy} onRow={(r) => open(r.keyword)}
+              selected={sel.picked} onSelect={sel.select}
               empty={<EmptyState title={report === "questions" ? "No questions among these keywords" : "No keyword matches the filter"} />} />
             <Pager page={a.page} limit={a.limit} total={a.total} onPage={(page) => set({ page })} />
           </>

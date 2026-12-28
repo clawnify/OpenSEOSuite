@@ -30,19 +30,6 @@ export function monthlyCost(keywords: number, s: Settings): number {
   return keywords * checks * PRICE.serpQueued(s.rank_depth);
 }
 
-/** Keywords as people paste them: one per line or comma-separated, trimmed, lowercased, unique. */
-export function keywordList(input: unknown, max = MAX_TRACKED): string[] {
-  const parts = Array.isArray(input) ? input : typeof input === "string" ? input.split(/[\n,]+/) : [];
-  const out: string[] = [];
-  for (const p of parts) {
-    if (typeof p !== "string") continue;
-    const k = p.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 200);
-    if (k && !out.includes(k)) out.push(k);
-    if (out.length >= max) break;
-  }
-  return out;
-}
-
 /** Adds keywords to a project and looks up their volume, difficulty and intent once. Returns how many were new. */
 export async function addKeywords(env: ConnectionsEnv, projectId: string, keywords: string[], m: { location_code: number; language_code: string }) {
   const existing = new Set(

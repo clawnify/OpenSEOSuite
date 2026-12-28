@@ -5,6 +5,7 @@ export type Route =
   | { name: "site"; target?: string; report: string; loc?: number; lang?: string; competitors: string[] }
   | { name: "keywords"; q?: string; report: string; loc?: number; lang?: string }
   | { name: "batch"; id?: string }
+  | { name: "lists"; id?: string }
   | { name: "ranks"; project?: string; keyword?: string }
   | { name: "audit"; project?: string; audit?: string; list?: string }
   | { name: "settings" }
@@ -20,6 +21,7 @@ function parse(pathname: string, search: string): Route {
   }
   if (pathname === "/keywords") return { name: "keywords", q: opt("q"), report: opt("report") ?? "overview", loc, lang: opt("lang") };
   if (pathname === "/batch") return { name: "batch", id: opt("id") };
+  if (pathname === "/lists") return { name: "lists", id: opt("id") };
   if (pathname === "/ranks") return { name: "ranks", project: opt("project"), keyword: opt("keyword") };
   if (pathname === "/audit") return { name: "audit", project: opt("project"), audit: opt("audit"), list: opt("list") };
   if (pathname === "/settings") return { name: "settings" };

@@ -2,7 +2,7 @@
   "$schema": "https://app.clawnify.com/schema/v1/clawnify.json",
   "version": 1,
   "name": "SEO research",
-  "description": "Keyword research, any site's organic keywords, top pages, competitors and backlinks, content gap, link intersect, batch analysis of up to 1,000 domains, daily rank tracking and site audits, paid per request on your own DataForSEO account. Every report shows its cost first and is saved, so opening it again is free. Best for replacing a paid SEO suite subscription, tracking rankings, and researching competitors' search traffic and links.",
+  "description": "Keyword research, any site's organic keywords, top pages, competitors and backlinks, content gap, link intersect, batch analysis of up to 1,000 domains, keyword lists, daily rank tracking and site audits, paid per request on your own DataForSEO account. Every report shows its cost first and is saved, so opening it again is free. Best for replacing a paid SEO suite subscription, tracking rankings, and researching competitors' search traffic and links.",
   "icon": "icon.svg",
   "tags": ["marketing", "seo", "keyword-research", "backlinks", "rank-tracking"],
 

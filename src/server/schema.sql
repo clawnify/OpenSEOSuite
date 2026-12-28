@@ -133,3 +133,34 @@ CREATE TABLE IF NOT EXISTS audits (
   finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS audits_project ON audits (project_id, started_at);
+
+-- A keyword list: a name and the market its keywords' numbers are for. No cap
+-- on how many lists or how many keywords each holds.
+CREATE TABLE IF NOT EXISTS keyword_lists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  location_code INTEGER NOT NULL,
+  language_code TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- One keyword in a list, with its numbers as DataForSEO gave them at checked_at
+-- (NULL until they were looked up).
+CREATE TABLE IF NOT EXISTS list_keywords (
+  list_id TEXT NOT NULL REFERENCES keyword_lists (id) ON DELETE CASCADE,
+  keyword TEXT NOT NULL,
+  volume INTEGER,
+  kd INTEGER,
+  cpc REAL,
+  -- Search volume change over the last year, in percent.
+  trend REAL,
+  intent TEXT,
+  -- The rest of the keyword as the tables show it: { intents, cluster, months, competition, ref_domains }.
+  data TEXT NOT NULL DEFAULT '{}',
+  checked_at TEXT,
+  added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (list_id, keyword)
+);
+CREATE INDEX IF NOT EXISTS list_keywords_volume ON list_keywords (list_id, volume);
+CREATE INDEX IF NOT EXISTS list_keywords_checked ON list_keywords (list_id, checked_at);

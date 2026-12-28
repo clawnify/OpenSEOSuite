@@ -1,18 +1,23 @@
-import { trackCost } from "../shared/price.js";
+import { lookupCost, trackCost } from "../shared/price.js";
 import { createApp, createRoute, z, caller, pageParams, PageQuery, widgets, type Widget } from "@clawnify/app";
 import { verifyDelivery } from "@clawnify/queue";
 import type { Context } from "hono";
 import type { CredentialBinding } from "@clawnify/connections";
 import { auditCost, auditList, isList, listLabel, MAX_PAGES, startAudit } from "./audits.js";
 import { account, dataforseoConnected, DfsError, markets, PRICE, usd, type DfsErrorKind } from "./dfs.js";
-import { addKeywords, buckets, checkNow, keywordList, MAX_TRACKED, monthlyCost } from "./ranks.js";
+import {
+  addFromRows, addTyped, allKeywords, createList, deleteList, getList, listKeywords, listLists, listTotals, LOOKUP_PER_CALL, plan, refresh,
+  removeKeywords, renameList, staleCount, toCsv,
+} from "./lists.js";
+import type { KeywordRow } from "./parse.js";
+import { addKeywords, buckets, checkNow, MAX_TRACKED, monthlyCost } from "./ranks.js";
 import {
   defOf, estimate, fetchReport, getReport, isKind, KINDS, latest, listSaved, normalise, overviewSeries, page,
   type Kind, type Options, type ReportRow, type SavedData, type View,
 } from "./reports.js";
 import { ensureBooked, stepAndBook, stepSoon } from "./steps.js";
 import {
-  bareDomain, get, getProject, getSettings, listProjects, newId, parseJson, query, run,
+  bareDomain, get, getProject, getSettings, keywordList, listProjects, newId, parseJson, query, run,
   type AuditRow, type Project, type Settings, type TrackedRow,
 } from "./store.js";
 
@@ -510,7 +515,7 @@ app.openapi(createRoute({
     const p = await getProject(c.req.valid("param").id);
     if (!p) return c.json({ error: "No such project" }, 404);
     const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof KeywordsBody>;
-    const list = keywordList(b.keywords);
+    const list = keywordList(b.keywords, MAX_TRACKED);
     if (!list.length) return c.json({ error: "Type at least one keyword" }, 400);
     const s = await getSettings();
     const cost = trackCost(list.length, s.rank_depth);
@@ -568,6 +573,184 @@ app.openapi(createRoute({ method: "delete", path: "/api/keywords/{id}", summary:
   await run("DELETE FROM rank_checks WHERE keyword_id = ?", [id]);
   await run("DELETE FROM tracked_keywords WHERE id = ?", [id]);
   return c.json({ ok: true }, 200);
+});
+
+// ── Keyword lists ──────────────────────────────────────────────────
+
+const LIST_REPORTS = new Set<Kind>(["keyword-ideas", "organic-keywords", "content-gap"]);
+const listName = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ").slice(0, 100) : "");
+
+app.openapi(createRoute({
+  method: "get", path: "/api/lists", summary: "Keyword lists, most recently changed first, each with its keyword count and total monthly searches",
+  request: { query: PageQuery.extend({
+    location_code: z.string().optional().openapi({ description: "Only lists for this market (with language_code)" }),
+    language_code: z.string().optional(),
+  }) },
+  responses: RESPONSES,
+}), async (c) => {
+  const q = c.req.valid("query");
+  const { page: pg, limit, offset } = pageParams(q, { defaultLimit: 50, maxLimit: 200 });
+  const loc = num(q.location_code);
+  const { items, total } = await listLists({ location_code: loc, language_code: loc === undefined ? undefined : q.language_code, offset, limit });
+  return c.json({ lists: items, total, page: pg, limit }, 200);
+});
+
+const ListBody = z.object({
+  name: z.string().openapi({ description: "Up to 100 characters" }),
+  location_code: z.number().int().optional().openapi({ description: "The market the keywords' numbers are for; defaults to the setting" }),
+  language_code: z.string().optional(),
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/lists", summary: "Create an empty keyword list for one market. Free",
+  request: body(ListBody), responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof ListBody>;
+  const name = listName(b.name);
+  if (!name) return c.json({ error: "Give the list a name" }, 400);
+  const s = await getSettings();
+  return c.json({ list: await createList(name, market(s, b.location_code, b.language_code)) }, 200);
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/lists/{id}", summary: "One keyword list with totals over its keywords: count, monthly searches, average difficulty, and when their numbers were read",
+  request: { params: Id }, responses: RESPONSES,
+}), async (c) => {
+  const l = await getList(c.req.valid("param").id);
+  if (!l) return c.json({ error: "No such list" }, 404);
+  const totals = await listTotals(l.id);
+  return c.json({ list: l, totals, refresh_estimate: lookupCost(totals.keywords), per_call: LOOKUP_PER_CALL }, 200);
+});
+
+app.openapi(createRoute({
+  method: "patch", path: "/api/lists/{id}", summary: "Rename a keyword list",
+  request: { params: Id, ...body(z.object({ name: z.string() })) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const l = await getList(c.req.valid("param").id);
+  if (!l) return c.json({ error: "No such list" }, 404);
+  const name = listName(((await c.req.json().catch(() => ({}))) as { name?: unknown }).name);
+  if (!name) return c.json({ error: "Give the list a name" }, 400);
+  await renameList(l.id, name);
+  return c.json({ list: await getList(l.id) }, 200);
+});
+
+app.openapi(createRoute({ method: "delete", path: "/api/lists/{id}", summary: "Delete a keyword list and its keywords", request: { params: Id }, responses: RESPONSES }), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  await deleteList(c.req.valid("param").id);
+  return c.json({ ok: true }, 200);
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/lists/{id}/keywords", summary: "A page of a list's keywords with their volume, difficulty, CPC, intent and 12-month trend. Free",
+  request: { params: Id, query: PageQuery.extend({
+    sort: z.enum(["keyword", "volume", "kd", "cpc", "trend", "added_at", "checked_at"]).optional(),
+    dir: z.enum(["asc", "desc"]).optional(),
+    intent: z.string().optional(),
+  }) },
+  responses: RESPONSES,
+}), async (c) => {
+  const l = await getList(c.req.valid("param").id);
+  if (!l) return c.json({ error: "No such list" }, 404);
+  const q = c.req.valid("query");
+  const { page: pg, limit, offset, search } = pageParams(q, { defaultLimit: 50, maxLimit: 500 });
+  const { rows, total } = await listKeywords(l.id, { offset, limit, search: search || undefined, intent: q.intent || undefined, sort: q.sort, dir: q.dir });
+  return c.json({ rows, total, page: pg, limit }, 200);
+});
+
+const ListKeywordsBody = z.object({
+  report_id: z.string().optional().openapi({ description: "Add from a saved keyword report (keyword ideas, organic keywords, content gap) with its numbers. Free" }),
+  keywords: z.union([z.string(), z.array(z.string())]).optional().openapi({
+    description: `With report_id: which of its keywords (all when left out). Alone: keywords to look up, one per line or as a list; new ones cost about $0.012 a request plus $0.00012 each, ${LOOKUP_PER_CALL.toLocaleString("en-US")} per call`,
+  }),
+  confirm: z.boolean().optional(),
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/lists/{id}/keywords",
+  summary: "Add keywords to a list: from a saved report (free), or typed ones whose numbers are looked up now. Keywords already in the list are left as they are",
+  request: { params: Id, ...body(ListKeywordsBody) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  try {
+    const l = await getList(c.req.valid("param").id);
+    if (!l) return c.json({ error: "No such list" }, 404);
+    const b = (await c.req.json().catch(() => ({}))) as z.infer<typeof ListKeywordsBody>;
+    if (b.report_id) {
+      const r = await getReport(b.report_id);
+      if (!r) return c.json({ error: "No such report" }, 404);
+      if (!LIST_REPORTS.has(r.kind)) return c.json({ error: "Only keyword reports can fill a list: keyword ideas, organic keywords or content gap" }, 400);
+      const s = await getSettings();
+      if ((r.location_code ?? s.location_code) !== l.location_code || (r.language_code ?? s.language_code) !== l.language_code) {
+        return c.json({ error: "That report is for another market than this list, so its numbers would be wrong here. Add them to a list for the report's market." }, 400);
+      }
+      const rows = parseJson<SavedData>(r.data, { summary: null, rows: [], available: null }).rows as unknown as KeywordRow[];
+      const wanted = b.keywords === undefined ? null : new Set(keywordList(b.keywords, rows.length || 1));
+      const picked = wanted ? rows.filter((x) => wanted.has(x.keyword.toLowerCase())) : rows;
+      const out = await addFromRows(l.id, picked, r.fetched_at);
+      return c.json({ ...out, not_in_report: wanted ? wanted.size - picked.length : 0, cost: 0 }, 200);
+    }
+    const typed = keywordList(b.keywords, 50_000);
+    if (!typed.length) return c.json({ error: "Type at least one keyword" }, 400);
+    const p = await plan(l.id, typed);
+    const stop = await guard(c, p.cost, b.confirm);
+    if (stop) return stop;
+    const out = p.fresh.length ? await addTyped(c.env, l, p.fresh) : { added: 0, no_data: 0, not_looked_up: 0, cost: 0, error: null, reason: null };
+    return c.json({ ...out, already: p.present, refused: p.refused.slice(0, 50), refused_count: p.refused.length, over: p.over }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/lists/{id}/keywords/remove", summary: "Remove keywords from a list",
+  request: { params: Id, ...body(z.object({ keywords: z.array(z.string()) })) }, responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  const l = await getList(c.req.valid("param").id);
+  if (!l) return c.json({ error: "No such list" }, 404);
+  const b = (await c.req.json().catch(() => ({}))) as { keywords?: unknown };
+  const keywords = keywordList(b.keywords, 50_000);
+  return c.json({ removed: await removeKeywords(l.id, keywords) }, 200);
+});
+
+app.openapi(createRoute({
+  method: "post", path: "/api/lists/{id}/refresh",
+  summary: `Read a list's numbers again from DataForSEO, oldest first, up to ${LOOKUP_PER_CALL.toLocaleString("en-US")} keywords a call. Send the since you got back until remaining is 0`,
+  request: { params: Id, ...body(z.object({
+    since: z.string().optional().openapi({ description: "When this refresh began (ISO time); keywords read after it are done. Defaults to now" }),
+    confirm: z.boolean().optional(),
+  })) },
+  responses: RESPONSES,
+}), async (c) => {
+  if (!mayWrite(c)) return c.json(READ_ONLY, 403);
+  try {
+    const l = await getList(c.req.valid("param").id);
+    if (!l) return c.json({ error: "No such list" }, 404);
+    const b = (await c.req.json().catch(() => ({}))) as { since?: unknown; confirm?: boolean };
+    const since = typeof b.since === "string" && !Number.isNaN(Date.parse(b.since)) ? new Date(b.since).toISOString() : new Date().toISOString();
+    const stale = await staleCount(l.id, since);
+    const stop = await guard(c, lookupCost(Math.min(stale, LOOKUP_PER_CALL)), b.confirm);
+    if (stop) return stop;
+    return c.json({ ...(await refresh(c.env, l, since)), since }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+app.openapi(createRoute({
+  method: "get", path: "/api/lists/{id}/export.csv", summary: "A list's keywords as a CSV file, by volume",
+  request: { params: Id },
+  responses: { ...RESPONSES, 200: { description: "CSV file", content: { "text/csv": { schema: z.string() } } } },
+}), async (c) => {
+  const l = await getList(c.req.valid("param").id);
+  if (!l) return c.json({ error: "No such list" }, 404);
+  const file = (l.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "keywords").slice(0, 60);
+  return c.body(toCsv(await allKeywords(l.id)), 200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="${file}.csv"`,
+  });
 });
 
 // ── Site audits ────────────────────────────────────────────────────

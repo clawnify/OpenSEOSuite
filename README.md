@@ -7,7 +7,7 @@
 
 [![Deploy with Clawnify](https://app.clawnify.com/deploy-button.svg)](https://app.clawnify.com/deploy?repo=clawnify/OpenSEOSuite)
 
-Keyword research, any site's organic keywords, top pages, competitors and backlinks, content gap, link intersect, batch analysis, daily rank tracking and site audits. An open-source alternative to Ahrefs and Semrush that runs on your own [DataForSEO](https://dataforseo.com) account: you pay per request, usually a few cents a report, with no seat or subscription. Every report shows its cost before it runs and is saved, so opening it again is free.
+Keyword research, any site's organic keywords, top pages, competitors and backlinks, content gap, link intersect, batch analysis, keyword lists, daily rank tracking and site audits. An open-source alternative to Ahrefs and Semrush that runs on your own [DataForSEO](https://dataforseo.com) account: you pay per request, usually a few cents a report, with no seat or subscription. Every report shows its cost before it runs and is saved, so opening it again is free.
 
 An open-source app template provided by [Clawnify.com](https://clawnify.com).
 
@@ -39,6 +39,8 @@ Conceptual UI illustrations of the app's main capabilities, with fictional examp
 
 **Batch analysis**: paste up to 1,000 domains and compare their link strength, referring domains, organic keywords and traffic side by side.
 
+**Keyword lists**: tick keywords in Keywords explorer, a site's organic keywords or a content gap and save them to a list for free, with their numbers. Paste or upload your own keywords and they are looked up for volume, difficulty, CPC and intent. Sort and filter a list, refresh its numbers and export it as a CSV. There is no cap on lists or keywords besides the app's own storage.
+
 **Rank tracker**: the keywords you choose, checked on Google daily or weekly, with every position kept, the best position, the ranking page and the results page of each check.
 
 **Site audit**: a crawl of up to 25,000 pages (JavaScript rendering optional) that lists errors, warnings and notices, broken and outgoing links, pages search engines cannot index, duplicate titles and descriptions, and site-wide checks such as HTTPS, sitemap and robots.txt.
@@ -56,6 +58,7 @@ You pay DataForSEO directly, at their published prices. Some examples:
 | Backlinks or referring domains, 100 rows | about $0.03 |
 | Keyword overview | about $0.02 |
 | Batch analysis, 1,000 domains | about $0.25 |
+| Keyword list, looking up 1,000 pasted keywords | about $0.14 |
 | Rank tracking, 200 keywords checked daily | about $3.60 a month |
 | Site audit, 500 pages | about $0.08 (25,000 pages: $3.75) |
 

@@ -7,6 +7,7 @@ import { compact, full, money, pathOf, usd, when } from "@/lib/format";
 import { monthName, TrendChart, type TrendSeries } from "@/components/charts";
 import { ReportGate, useDebounced, useReport, useView } from "@/components/report";
 import { MarketPicker } from "@/components/market";
+import { AddToListBar, useSelection } from "@/components/lists";
 import {
   Chip, Difficulty, EmptyState, Filter, Intent, MetricStrip, n, Out, PageBody, PageHeader, Pager, Panel, Pill, ShareRows, SubjectForm, SubNav, Table, Tile, Toolbar, type Column,
 } from "@/components/shared";
@@ -344,6 +345,7 @@ function OrganicKeywords({ target, market, navigate }: { target: string; market:
   const search = useDebounced(text);
   useEffect(() => set({ search: search || undefined }), [search, set]);
   const state = useReport<Ranked, null>({ kind: "organic-keywords", subject: target, ...market, rows: Number(rows) }, view);
+  const sel = useSelection(state.answer?.report?.id);
   const open = (k: string) => navigate(link("/keywords", { q: k, loc: market.loc, lang: market.lang }));
   const columns: Column<Ranked>[] = [
     { key: "keyword", label: "Keyword", sortable: true, render: (r) => <span className="font-medium">{r.keyword}</span> },
@@ -368,11 +370,12 @@ function OrganicKeywords({ target, market, navigate }: { target: string; market:
       <ReportGate state={state} emptyRows="This site ranks for no keywords in this market.">
         {(a) => (
           <>
-            <p className="text-[0.8125rem] text-muted-foreground">
+            <AddToListBar report={a.report} picked={sel.picked} clear={sel.clear} navigate={navigate}>
               {a.report.available !== null ? `Top ${full(a.report.rows_saved)} of ${full(a.report.available)} keywords by traffic` : `${full(a.total)} keywords`}
               {view.search || view.intent ? ` · ${full(a.total)} match` : ""}
-            </p>
-            <Table columns={columns} rows={a.rows} rowKey={(r) => r.keyword} sort={view.sort} dir={view.dir} onSort={sortBy} onRow={(r) => open(r.keyword)} empty={<EmptyState title="No keyword matches the filter" />} />
+            </AddToListBar>
+            <Table columns={columns} rows={a.rows} rowKey={(r) => r.keyword} sort={view.sort} dir={view.dir} onSort={sortBy} onRow={(r) => open(r.keyword)} empty={<EmptyState title="No keyword matches the filter" />}
+              selected={sel.picked} onSelect={sel.select} />
             <Pager page={a.page} limit={a.limit} total={a.total} onPage={(page) => set({ page })} />
           </>
         )}
@@ -490,6 +493,7 @@ interface GapRow extends KeywordRow { positions: Record<string, number | null>; 
 function ContentGap({ target, competitors, market, navigate }: { target: string; competitors: string[]; market: Market; navigate: Navigate }) {
   const { view, set, sortBy } = useView({ sort: "volume", dir: "desc" });
   const state = useReport<GapRow, { competitors: string[] }>({ kind: "content-gap", subject: target, competitors, ...market }, view);
+  const sel = useSelection(state.answer?.report?.id);
   const columns: Column<GapRow>[] = [
     { key: "keyword", label: "Keyword", sortable: true, render: (r) => <span className="font-medium">{r.keyword}</span> },
     { key: "intent", label: "Intent", render: (r) => <Intent value={r.intent} /> },
@@ -502,9 +506,11 @@ function ContentGap({ target, competitors, market, navigate }: { target: string;
     <ReportGate state={state} emptyRows="No gap: these competitors rank in the top 20 for nothing you don't.">
       {(a) => (
         <>
-          <p className="text-[0.8125rem] text-muted-foreground">Keywords where a competitor is in Google's top 20 and {target} is not, with each competitor's position.</p>
+          <AddToListBar report={a.report} picked={sel.picked} clear={sel.clear} navigate={navigate}>
+            Keywords where a competitor is in Google's top 20 and {target} is not, with each competitor's position.
+          </AddToListBar>
           <Table columns={columns} rows={a.rows} rowKey={(r) => r.keyword} sort={view.sort} dir={view.dir} onSort={sortBy}
-            onRow={(r) => navigate(link("/keywords", { q: r.keyword, loc: market.loc, lang: market.lang }))} />
+            onRow={(r) => navigate(link("/keywords", { q: r.keyword, loc: market.loc, lang: market.lang }))} selected={sel.picked} onSelect={sel.select} />
           <Pager page={a.page} limit={a.limit} total={a.total} onPage={(page) => set({ page })} />
         </>
       )}

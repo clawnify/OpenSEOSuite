@@ -206,3 +206,32 @@ export interface Audit {
   started_at: string;
   finished_at: string | null;
 }
+
+export interface KeywordList {
+  id: string;
+  name: string;
+  location_code: number;
+  language_code: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ListSummary extends KeywordList {
+  keywords: number;
+  volume: number | null;
+}
+
+export interface ListKeyword extends KeywordRow {
+  /** When its numbers were read from DataForSEO; null when they never were. */
+  checked_at: string | null;
+  added_at: string;
+}
+
+export interface ListTotals {
+  keywords: number;
+  volume: number | null;
+  kd: number | null;
+  unchecked: number;
+  oldest: string | null;
+  newest: string | null;
+}

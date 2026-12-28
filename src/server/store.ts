@@ -25,6 +25,19 @@ export function bareDomain(input: string): string {
   return s.replace(/\.+$/, "");
 }
 
+/** Keywords as people paste them: one per line or comma-separated, trimmed, lowercased, unique, at most `max`. */
+export function keywordList(input: unknown, max: number): string[] {
+  const parts = Array.isArray(input) ? input : typeof input === "string" ? input.split(/[\n,]+/) : [];
+  const seen = new Set<string>();
+  for (const p of parts) {
+    if (typeof p !== "string") continue;
+    const k = p.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 200);
+    if (k) seen.add(k);
+    if (seen.size >= max) break;
+  }
+  return [...seen];
+}
+
 /** True when `host` is `domain` or one of its subdomains. */
 export function onDomain(host: string | null | undefined, domain: string): boolean {
   const h = bareDomain(host ?? "");

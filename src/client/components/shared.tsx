@@ -4,6 +4,7 @@ import { cn, colorClasses, type ColorToken } from "@/lib/utils";
 import { compact, signed } from "@/lib/format";
 import { Sparkline } from "./charts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Checkbox } from "./ui/checkbox";
 
 /** A quiet status label. The tone is the state's, never decoration. */
 export function Pill({ tone, children, className }: { tone: ColorToken; children: ReactNode; className?: string }) {
@@ -19,7 +20,7 @@ export function Chip({ children, className }: { children: ReactNode; className?:
 /** Page toolbar: the title left (with a quiet detail), actions right. */
 export function PageHeader({ title, meta, children }: { title: ReactNode; meta?: ReactNode; children?: ReactNode }) {
   return (
-    <header className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-1.5 md:px-6">
+    <header className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-card px-4 py-1.5 md:px-6">
       <div className="flex min-w-0 items-baseline gap-2.5">
         <h1 className="truncate text-sm font-semibold">{title}</h1>
         {meta !== undefined && <span className="tabular truncate text-[0.8125rem] text-muted-foreground">{meta}</span>}
@@ -172,7 +173,7 @@ export interface Column<R> {
  * header click asks for it.
  */
 export function Table<R>({
-  columns, rows, rowKey, sort, dir, onSort, onRow, empty,
+  columns, rows, rowKey, sort, dir, onSort, onRow, empty, selected, onSelect,
 }: {
   columns: Column<R>[];
   rows: R[];
@@ -182,14 +183,25 @@ export function Table<R>({
   onSort?: (key: string) => void;
   onRow?: (row: R) => void;
   empty?: ReactNode;
+  /** With onSelect, each row gets a tick box; the header's ticks the rows shown. */
+  selected?: ReadonlySet<string>;
+  onSelect?: (keys: string[], on: boolean) => void;
 }) {
   const inCard = useContext(InCard);
   if (!rows.length && empty) return <>{empty}</>;
+  const keys = rows.map((r, i) => rowKey(r, i));
+  const picking = !!(selected && onSelect);
+  const shown = picking ? keys.filter((k) => selected!.has(k)).length : 0;
   return (
     <div className={cn("overflow-x-auto", !inCard && "rounded-md bg-card px-4 shadow-edge")}>
       <table className="w-full text-[0.8125rem] leading-5">
         <thead>
           <tr className="border-b border-border text-left text-muted-foreground">
+            {picking && (
+              <th scope="col" className="w-8 pl-0 pr-1">
+                <Checkbox label="Select the rows shown" checked={shown === 0 ? false : shown === keys.length ? true : "mixed"} onChange={(on) => onSelect!(keys, on)} className="-ml-1.5" />
+              </th>
+            )}
             {columns.map((c) => (
               <th key={c.key} scope="col" className={cn("h-8 whitespace-nowrap px-3 font-medium first:pl-0 last:pr-0", c.numeric && "text-right", c.className)}
                 aria-sort={sort === c.key ? (dir === "asc" ? "ascending" : "descending") : undefined}>
@@ -207,8 +219,13 @@ export function Table<R>({
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={rowKey(r, i)} onClick={onRow ? () => onRow(r) : undefined}
-              className={cn("border-b border-rule transition-colors last:border-b-0 hover:bg-secondary/60", onRow && "cursor-pointer")}>
+            <tr key={keys[i]} onClick={onRow ? () => onRow(r) : undefined}
+              className={cn("border-b border-rule transition-colors last:border-b-0 hover:bg-secondary/60", onRow && "cursor-pointer", picking && selected!.has(keys[i]) && "bg-secondary/60")}>
+              {picking && (
+                <td className="w-8 py-0.5 pl-0 pr-1">
+                  <Checkbox label={`Select ${keys[i]}`} checked={selected!.has(keys[i])} onChange={(on) => onSelect!([keys[i]], on)} className="-ml-1.5" />
+                </td>
+              )}
               {columns.map((c) => (
                 <td key={c.key} className={cn("h-8 max-w-[28rem] truncate px-3 py-1 first:pl-0 last:pr-0", c.numeric && "tabular text-right", c.className)}>{c.render(r)}</td>
               ))}
@@ -311,7 +328,7 @@ export function Out({ href, children, className }: { href: string; children: Rea
 /** The report tabs under a page header: each is a link, the current one underlined. */
 export function SubNav({ items, active, onPick }: { items: { id: string; label: string }[]; active: string; onPick: (id: string) => void }) {
   return (
-    <nav aria-label="Reports" className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-4 md:px-6">
+    <nav aria-label="Reports" className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-card px-4 md:px-6">
       {items.map((i) => (
         <button
           key={i.id}
