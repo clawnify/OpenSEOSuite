@@ -24,7 +24,7 @@ Conceptual UI illustrations of the app's main capabilities, with fictional examp
 ## What it does
 
 **Site explorer** (any domain)
-- **Overview**: domain rank, referring domains, backlinks, organic keywords, estimated organic traffic and its value, how many keywords sit in each band of Google's results, and the 12-month traffic history.
+- **Overview**: domain rank, referring domains, backlinks, organic keywords, estimated organic traffic and its value, and how many keywords sit in each band of Google's results. One chart puts traffic, value, keywords and linking sites on a timeline: month by month back to October 2020 and linking sites day by day back to January 2019, over the last 30, 60 or 90 days, 6 months, 1 or 2 years or all of it, against the period or the year before.
 - **Organic keywords**: every keyword the site ranks for, with position, volume, difficulty, cost per click, search intent, traffic and the ranking page. Filter by text or intent, sort any column.
 - **Top pages** and **site structure**: the pages that bring the traffic, and traffic grouped by folder.
 - **Competitors**: the sites that rank for the most of the same keywords.
@@ -45,7 +45,7 @@ Conceptual UI illustrations of the app's main capabilities, with fictional examp
 
 **Site audit**: a crawl of up to 25,000 pages (JavaScript rendering optional) that lists errors, warnings and notices, broken and outgoing links, pages search engines cannot index, duplicate titles and descriptions, and site-wide checks such as HTTPS, sitemap and robots.txt.
 
-**Dashboard**: each of your sites with its traffic, keywords, referring domains and rank, a trend refreshed weekly, its tracked keyword positions and its audit score.
+**Dashboard**: each of your sites with its traffic up front and a trend from its own readings, taken weekly or daily as you choose; its keywords, linking sites and rank with what moved since the last reading; a warning when linking sites fall; its tracked keyword positions and its audit score.
 
 ## What it costs
 
@@ -59,10 +59,13 @@ You pay DataForSEO directly, at their published prices. Some examples:
 | Keyword overview | about $0.02 |
 | Batch analysis, 1,000 domains | about $0.25 |
 | Keyword list, looking up 1,000 pasted keywords | about $0.14 |
+| Traffic, value and keywords for every month since October 2020 | about $0.21 |
+| Linking sites for every day since January 2019 | about $0.13 |
+| Reading one of your sites weekly for the dashboard | about $0.16 a month (daily: about $1.10) |
 | Rank tracking, 200 keywords checked daily | about $3.60 a month |
 | Site audit, 500 pages | about $0.08 (25,000 pages: $3.75) |
 
-Most reports under a threshold you set ($0.50 by default) load as soon as you open them; the traffic history and batch analysis wait for a click. Anything over the threshold asks first. The app keeps a log of every charge.
+Most reports under a threshold you set ($0.50 by default) load as soon as you open them; the monthly and daily histories and batch analysis wait for a click. Anything over the threshold asks first. The app keeps a log of every charge.
 
 ## Honest limits
 

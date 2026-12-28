@@ -24,7 +24,10 @@ CREATE TABLE IF NOT EXISTS settings (
   -- The last background failure nobody was watching, shown on the dashboard until the next step succeeds.
   last_error TEXT,
   -- When a weekly refresh last failed: the next one waits a few hours.
-  snapshot_failed_at TEXT
+  snapshot_failed_at TEXT,
+  -- 1 reads each site's numbers daily instead of weekly (snapshot_cadence stays the on/off switch).
+  -- A column of its own because an existing table's CHECK cannot change in place.
+  snapshot_daily INTEGER NOT NULL DEFAULT 0
 );
 
 -- A site you work on: yours, or a client's. Competitors belong to it.

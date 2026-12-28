@@ -9,7 +9,7 @@ import { Segmented, Select } from "@/components/ui/select";
 import type { Settings } from "@/types";
 
 const KIND_LABEL: Record<string, string> = {
-  overview: "Site overview", history: "Traffic history", "organic-keywords": "Organic keywords", "top-pages": "Top pages", competitors: "Competitors",
+  overview: "Site overview", history: "Traffic history", "links-history": "Linking sites by day", "organic-keywords": "Organic keywords", "top-pages": "Top pages", competitors: "Competitors",
   "content-gap": "Content gap", backlinks: "Backlinks", "referring-domains": "Referring domains", anchors: "Anchors", "link-intersect": "Link intersect",
   keyword: "Keyword overview", "keyword-ideas": "Keyword ideas", batch: "Batch analysis", "rank-check": "Rank check",
   audit: "Site audit",
@@ -83,9 +83,9 @@ export function SettingsPage() {
             <Select label="Results to look through" value={String(s.rank_depth)} onChange={(v) => void save({ rank_depth: Number(v) })}
               options={[{ value: "10", label: "Top 10" }, { value: "20", label: "Top 20" }, { value: "50", label: "Top 50" }, { value: "100", label: "Top 100" }]} />
           </Row>
-          <Row label="Weekly site snapshot" hint="Refreshes each site's traffic, keywords and backlinks once a week for the dashboard trend, about $0.04 a site.">
-            <Segmented label="Weekly site snapshot" value={s.snapshot_cadence} onChange={(v) => void save({ snapshot_cadence: v as Settings["snapshot_cadence"] })}
-              options={[{ value: "weekly", label: "Weekly" }, { value: "off", label: "Off" }]} />
+          <Row label="Read your sites' numbers" hint="Each reading of a site's traffic, keywords and linking sites costs about $0.04: about $0.16 a month weekly, $1.10 daily.">
+            <Segmented label="Read your sites' numbers" value={s.snapshot_cadence} onChange={(v) => void save({ snapshot_cadence: v as Settings["snapshot_cadence"] })}
+              options={[{ value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }, { value: "off", label: "Off" }]} />
           </Row>
         </Panel>
 

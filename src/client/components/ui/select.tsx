@@ -10,6 +10,8 @@ export interface Option {
   hint?: string;
   /** Drawn before the label, in the list and on the button (a flag). */
   icon?: ReactNode;
+  /** Segmented only: shown greyed and not choosable, with `hint` saying why. */
+  disabled?: boolean;
 }
 
 /**
@@ -92,18 +94,24 @@ export function Select({
   );
 }
 
-/** Two to four choices side by side; the chosen one is the raised segment. */
-export function Segmented({ options, value, onChange, label }: { options: Option[]; value: string; onChange: (v: string) => void; label: string }) {
+/** A few short choices side by side; the chosen one is the raised segment. A disabled one is greyed, its hint saying why. */
+export function Segmented({ options, value, onChange, label, className }: { options: Option[]; value: string; onChange: (v: string) => void; label: string; className?: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex h-7 w-fit items-center gap-0.5 rounded-sm bg-secondary p-0.5">
+    <div role="radiogroup" aria-label={label} className={cn("inline-flex h-7 w-fit max-w-full items-center gap-0.5 overflow-x-auto rounded-sm bg-secondary p-0.5", className)}>
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={cn("h-6 rounded-[0.375rem] px-2.5 text-[0.8125rem] font-medium text-muted-foreground transition-colors", o.value === value && "bg-card text-foreground shadow-raised")}
+          aria-disabled={o.disabled || undefined}
+          title={o.disabled ? o.hint : undefined}
+          onClick={() => !o.disabled && onChange(o.value)}
+          className={cn(
+            "h-6 shrink-0 rounded-[0.375rem] px-2.5 text-[0.8125rem] font-medium text-muted-foreground transition-colors",
+            o.value === value && "bg-card text-foreground shadow-raised",
+            o.disabled && "cursor-not-allowed text-faint",
+          )}
         >
           {o.label}
         </button>

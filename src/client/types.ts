@@ -6,7 +6,8 @@ export interface Settings {
   confirm_over: number;
   rank_cadence: Cadence;
   rank_depth: number;
-  snapshot_cadence: "weekly" | "off";
+  /** How often each site's numbers are read for the dashboard. */
+  snapshot_cadence: Cadence;
   audit_max_pages: number;
   audit_javascript: boolean;
   next_step_at: string | null;
@@ -30,7 +31,7 @@ export interface Market {
 }
 
 export type Kind =
-  | "overview" | "history" | "organic-keywords" | "top-pages" | "competitors" | "content-gap"
+  | "overview" | "history" | "links-history" | "organic-keywords" | "top-pages" | "competitors" | "content-gap"
   | "backlinks" | "referring-domains" | "anchors" | "link-intersect"
   | "keyword" | "keyword-ideas" | "batch";
 
@@ -145,6 +146,10 @@ export interface ProjectCard {
   latest: Point | null;
   previous: Point | null;
   series: Point[];
+  /** The last 12 months of traffic from the saved history, or null when it was never fetched. */
+  months: { month: string; traffic: number | null }[] | null;
+  history_estimate: number;
+  cadence: Cadence;
   tracked: Buckets;
   audit: { id: string; score: number | null; previous: number | null; finished_at: string | null; pages: number } | null;
   audit_running: boolean;

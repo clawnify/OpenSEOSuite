@@ -27,6 +27,11 @@ export function delta(now: number | null | undefined, before: number | null | un
   return now - before;
 }
 
+/** The change as a whole percentage, or null when the starting value is under 10 and a percentage would mislead (1 to 93 is not "+9200%"). */
+export function percent(now: number, before: number): number | null {
+  return Math.abs(before) < 10 ? null : Math.round(((now - before) / Math.abs(before)) * 100);
+}
+
 export const signed = (n: number) => (n > 0 ? `+${compact(n)}` : n < 0 ? `−${compact(-n)}` : "0");
 
 export function when(iso: string | null | undefined): string {

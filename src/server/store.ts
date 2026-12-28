@@ -53,7 +53,8 @@ export interface Settings {
   confirm_over: number;
   rank_cadence: Cadence;
   rank_depth: number;
-  snapshot_cadence: "weekly" | "off";
+  /** How often each site's numbers are read: stored as snapshot_cadence (on or off) and snapshot_daily. */
+  snapshot_cadence: Cadence;
   audit_max_pages: number;
   audit_javascript: boolean;
   next_step_at: string | null;
@@ -63,14 +64,15 @@ export interface Settings {
 }
 
 export async function getSettings(): Promise<Settings> {
-  type Row = Omit<Settings, "audit_javascript"> & { audit_javascript: number };
+  type Row = Omit<Settings, "audit_javascript" | "snapshot_cadence"> & { audit_javascript: number; snapshot_cadence: "weekly" | "off"; snapshot_daily: number | null };
   let r = await get<Row>("SELECT * FROM settings WHERE id = 1");
   if (!r) {
     await run("INSERT OR IGNORE INTO settings (id) VALUES (1)");
     r = await get<Row>("SELECT * FROM settings WHERE id = 1");
   }
   if (!r) throw new Error("Settings are missing: the database schema was not applied");
-  return { ...r, audit_javascript: !!r.audit_javascript };
+  const { snapshot_daily, ...rest } = r;
+  return { ...rest, audit_javascript: !!r.audit_javascript, snapshot_cadence: r.snapshot_cadence === "off" ? "off" : snapshot_daily ? "daily" : "weekly" };
 }
 
 export interface Project {

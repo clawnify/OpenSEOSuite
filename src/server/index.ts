@@ -13,7 +13,7 @@ import type { KeywordRow } from "./parse.js";
 import { addKeywords, buckets, checkNow, MAX_TRACKED, monthlyCost } from "./ranks.js";
 import {
   defOf, estimate, fetchReport, getReport, isKind, KINDS, latest, listSaved, normalise, overviewSeries, page,
-  type Kind, type Options, type ReportRow, type SavedData, type View,
+  type Kind, type Market, type Options, type ReportRow, type SavedData, type View,
 } from "./reports.js";
 import { ensureBooked, stepAndBook, stepSoon } from "./steps.js";
 import {
@@ -141,7 +141,7 @@ const SettingsPatch = z.object({
   confirm_over: z.number().min(0).max(100).optional(),
   rank_cadence: z.enum(["daily", "weekly", "off"]).optional(),
   rank_depth: z.number().int().optional().openapi({ description: "Results checked per keyword: 10, 20, 50 or 100. Each 10 costs the same again." }),
-  snapshot_cadence: z.enum(["weekly", "off"]).optional(),
+  snapshot_cadence: z.enum(["daily", "weekly", "off"]).optional().openapi({ description: "How often each site's numbers are read: daily (about $1.10 a site a month), weekly (about $0.16) or off" }),
   audit_max_pages: z.number().int().optional(),
   audit_javascript: z.boolean().optional(),
 });
@@ -162,7 +162,11 @@ app.openapi(createRoute({ method: "patch", path: "/api/settings", summary: "Chan
   if (num(b.confirm_over) !== undefined) set("confirm_over", Math.min(100, Math.max(0, num(b.confirm_over)!)));
   if (b.rank_cadence && ["daily", "weekly", "off"].includes(b.rank_cadence)) set("rank_cadence", b.rank_cadence);
   if (num(b.rank_depth) !== undefined) set("rank_depth", [10, 20, 50, 100].includes(num(b.rank_depth)!) ? num(b.rank_depth) : 10);
-  if (b.snapshot_cadence && ["weekly", "off"].includes(b.snapshot_cadence)) set("snapshot_cadence", b.snapshot_cadence);
+  if (b.snapshot_cadence === "off") set("snapshot_cadence", "off");
+  else if (b.snapshot_cadence === "daily" || b.snapshot_cadence === "weekly") {
+    set("snapshot_cadence", "weekly");
+    set("snapshot_daily", b.snapshot_cadence === "daily" ? 1 : 0);
+  }
   if (num(b.audit_max_pages) !== undefined) set("audit_max_pages", Math.min(MAX_PAGES, Math.max(1, Math.round(num(b.audit_max_pages)!))));
   if (typeof b.audit_javascript === "boolean") set("audit_javascript", b.audit_javascript ? 1 : 0);
   await getSettings();
@@ -344,17 +348,13 @@ app.openapi(createRoute({
   return c.json({ estimate: cost, needs_confirm: cost > s.confirm_over, rows: defOf(kind).limit ?? null }, 200);
 });
 
-// ── Projects ───────────────────────────────────────────────────────
+// ── A site's numbers over time ─────────────────────────────────────
 
-type Summary = {
-  organic?: { keywords: number | null; traffic: number | null; value: number | null; top3: number | null } | null;
-  backlinks?: { rank: number | null; backlinks: number | null; referring_domains: number | null } | null;
-} | null;
+type Reading = { at: string; traffic: number | null; keywords: number | null; value: number | null; rank: number | null; referring_domains: number | null; backlinks: number | null };
 
-/** A project as the dashboard shows it: its latest numbers, the ones before, the trend, rankings and audit. */
-async function card(p: Project, s: Settings) {
-  const series = await overviewSeries(p.domain, s);
-  const points = series.map((x) => {
+/** A site's own readings, oldest first: the overview copies saved when it was opened or refreshed on schedule. */
+async function readings(domain: string, m: Market, max: number): Promise<Reading[]> {
+  return (await overviewSeries(domain, m, max)).map((x) => {
     const sm = x.summary as Summary;
     return {
       at: x.fetched_at,
@@ -366,6 +366,62 @@ async function card(p: Project, s: Settings) {
       backlinks: sm?.backlinks?.backlinks ?? null,
     };
   });
+}
+
+/** The newest saved copy of a series report, with its rows, or null. */
+async function savedSeries<R>(kind: "history" | "links-history", domain: string, s: Settings) {
+  const r = normalise(kind, domain, s, {});
+  if ("error" in r) return { saved: null, estimate: 0 };
+  const row = await latest(r);
+  const data = row ? parseJson<SavedData>(row.data, { summary: null, rows: [], available: null }) : null;
+  return { saved: row && data ? { fetched_at: row.fetched_at, cost: row.cost, rows: data.rows as R[] } : null, estimate: estimate(r) };
+}
+
+app.openapi(createRoute({
+  method: "get", path: "/api/trend",
+  summary: "A site's numbers over time, free: traffic, value and keywords by month (when the history was fetched), linking sites by day (when fetched), and its own readings. Each null series says what fetching it costs",
+  request: { query: z.object({ subject: z.string(), location_code: z.coerce.number().int().optional(), language_code: z.string().optional() }) }, responses: RESPONSES,
+}), async (c) => {
+  try {
+    const q = c.req.valid("query");
+    const s = await getSettings();
+    const m = market(s, q.location_code, q.language_code);
+    const domain = bareDomain(q.subject);
+    if (!domain.includes(".")) return c.json({ error: "Type a domain, such as example.com" }, 400);
+    const ms = { ...s, ...m };
+    const [monthly, links] = await Promise.all([
+      savedSeries<{ month: string; traffic: number | null; keywords: number | null; value: number | null }>("history", domain, ms),
+      savedSeries<{ date: string; referring_domains: number | null; backlinks: number | null; rank: number | null }>("links-history", domain, ms),
+    ]);
+    const project = await get<{ id: string }>("SELECT id FROM projects WHERE domain = ?", [domain]);
+    return c.json({
+      domain,
+      monthly: monthly.saved && { ...monthly.saved, rows: monthly.saved.rows.map((r) => ({ month: r.month, traffic: r.traffic, keywords: r.keywords, value: r.value })) },
+      monthly_estimate: monthly.estimate,
+      // Compact: one [date, linking sites, backlinks, rank] a day, about 2,900 of them.
+      links: links.saved && { ...links.saved, rows: links.saved.rows.map((r) => [r.date, r.referring_domains, r.backlinks, r.rank]) },
+      links_estimate: links.estimate,
+      readings: await readings(domain, m, 800),
+      project: project?.id ?? null,
+      cadence: s.snapshot_cadence,
+    }, 200);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+// ── Projects ───────────────────────────────────────────────────────
+
+type Summary = {
+  organic?: { keywords: number | null; traffic: number | null; value: number | null; top3: number | null } | null;
+  backlinks?: { rank: number | null; backlinks: number | null; referring_domains: number | null } | null;
+} | null;
+
+/** A project as the dashboard shows it: its latest numbers, the ones before, the trend, rankings and audit. */
+async function card(p: Project, s: Settings) {
+  // Daily readings: a month of them; weekly: half a year.
+  const points = await readings(p.domain, s, s.snapshot_cadence === "daily" ? 31 : 26);
+  const history = await savedSeries<{ month: string; traffic: number | null }>("history", p.domain, s);
   const audits = await query<AuditRow>("SELECT * FROM audits WHERE project_id = ? ORDER BY started_at DESC LIMIT 6", [p.id]);
   const done = audits.filter((a) => a.status === "done");
   return {
@@ -373,6 +429,10 @@ async function card(p: Project, s: Settings) {
     latest: points.at(-1) ?? null,
     previous: points.at(-2) ?? null,
     series: points,
+    // The last 12 months of traffic, when the site's history was fetched: the card's chart until it has 4 readings.
+    months: history.saved ? history.saved.rows.slice(-12).map((r) => ({ month: r.month, traffic: r.traffic })) : null,
+    history_estimate: history.estimate,
+    cadence: s.snapshot_cadence,
     tracked: await buckets(p.id),
     audit: done[0] ? { id: done[0].id, score: done[0].score, previous: done[1]?.score ?? null, finished_at: done[0].finished_at, pages: done[0].pages_crawled } : null,
     audit_running: audits.some((a) => a.status === "crawling"),
@@ -398,7 +458,7 @@ app.openapi(createRoute({
 
 app.openapi(createRoute({
   method: "post", path: "/api/projects",
-  summary: "Add a site. Its overview is fetched straight away (about $0.04) and refreshed weekly",
+  summary: "Add a site. Its overview is fetched straight away (about $0.04) and read again weekly or daily, as the settings say",
   request: body(ProjectBody), responses: RESPONSES,
 }), async (c) => {
   if (!mayWrite(c)) return c.json(READ_ONLY, 403);

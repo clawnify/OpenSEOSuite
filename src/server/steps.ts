@@ -20,8 +20,8 @@ const WEEK = 7 * DAY;
 /** After DataForSEO says the balance is too low or the connection is missing, wait this long before asking again. */
 const BLOCKED_RETRY = 6 * 60 * MINUTE;
 
-/** Each project's numbers are refreshed weekly: when its last overview is a week old. */
-async function nextSnapshot(s: Settings, now: Date): Promise<{ due: Date | null; domain: string | null }> {
+/** Each project's numbers are read weekly or daily: when its last overview is that old. */
+export async function nextSnapshot(s: Settings, now: Date): Promise<{ due: Date | null; domain: string | null }> {
   if (s.snapshot_cadence === "off") return { due: null, domain: null };
   const projects = await listProjects();
   if (!projects.length) return { due: null, domain: null };
@@ -30,9 +30,10 @@ async function nextSnapshot(s: Settings, now: Date): Promise<{ due: Date | null;
     [s.location_code, s.language_code],
   );
   const at = new Map(last.map((r) => [r.subject, Date.parse(r.at)]));
+  const every = s.snapshot_cadence === "daily" ? DAY : WEEK;
   let best: { due: Date; domain: string } | null = null;
   for (const p of projects) {
-    const due = new Date(at.has(p.domain) ? at.get(p.domain)! + WEEK : now.getTime());
+    const due = new Date(at.has(p.domain) ? at.get(p.domain)! + every : now.getTime());
     if (!best || due < best.due) best = { due, domain: p.domain };
   }
   return best ?? { due: null, domain: null };

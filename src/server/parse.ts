@@ -90,6 +90,33 @@ export function parseRankHistory(result: unknown): MonthRow[] {
     .sort((a, b) => a.month.localeCompare(b.month));
 }
 
+export interface LinkDay {
+  date: string;
+  referring_domains: number | null;
+  backlinks: number | null;
+  rank: number | null;
+}
+
+/**
+ * Backlink counts by day. DataForSEO answers 0 for a day it has no data for,
+ * so a day where every count is 0 is a gap, not a site that lost every link.
+ */
+export function parseLinkHistory(result: unknown): LinkDay[] {
+  return arr(obj(result).items)
+    .map((raw) => {
+      const it = obj(raw);
+      const date = text(it.date)?.slice(0, 10);
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+      const rd = num(it.referring_domains);
+      const bl = num(it.backlinks);
+      const rank = num(it.rank);
+      const empty = !rd && !bl && !rank;
+      return { date, referring_domains: empty ? null : rd, backlinks: empty ? null : bl, rank: empty ? null : rank };
+    })
+    .filter((r): r is LinkDay => r !== null)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 // ── Keywords ───────────────────────────────────────────────────────
 
 export interface KeywordRow {

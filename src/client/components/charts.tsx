@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
+import { nearest, tolerance, type Point, type Step } from "../../shared/trend";
 
 /** A 1.5px trend line: no dots, no axes. Fewer than two points draw nothing. `zero` scales from 0, so a steady series stays flat. */
 export function Sparkline({ values, className, invert, zero }: { values: (number | null)[]; className?: string; invert?: boolean; zero?: boolean }) {
@@ -135,10 +136,74 @@ export function SegmentBar({ parts }: { parts: { label: string; value: number; t
   );
 }
 
-export interface TrendSeries {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAY = 86_400_000;
+
+/** A moment as its step reads it: "Dec 2026" for a month's estimate, "28 Dec 2026" otherwise. */
+export function dateLabel(t: number, step: Step, withYear = true): string {
+  const d = new Date(t);
+  const m = MONTHS[d.getUTCMonth()];
+  // A monthly line's last point can be a reading on another day (endOnReading): that one is named by its day.
+  if (step === "month" && d.getUTCDate() === 1) return withYear ? `${m} ${d.getUTCFullYear()}` : m;
+  return withYear ? `${d.getUTCDate()} ${m} ${d.getUTCFullYear()}` : `${d.getUTCDate()} ${m}`;
+}
+
+/** "Jan to Dec 2026", "29 Sep to 28 Dec 2026", "Oct 2020 to Dec 2026". */
+export function rangeLabel(a: number, b: number, step: Step): string {
+  const sameYear = new Date(a).getUTCFullYear() === new Date(b).getUTCFullYear();
+  return `${dateLabel(a, step, !sameYear)} to ${dateLabel(b, step)}`;
+}
+
+/** Four equal steps from 0 up past `max`, each a round multiple of a power of ten, so every line's ticks land on the same gridlines. */
+function scale4(max: number): number[] {
+  if (!(max > 0)) return [0, 0.25, 0.5, 0.75, 1];
+  const rough = max / 4;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8, 10].map((f) => f * mag).find((st) => st * 4 >= max) ?? 10 * mag;
+  return [0, 1, 2, 3, 4].map((k) => k * step);
+}
+
+/** Dates along the bottom: days for a short span, months for a longer one, years for the longest; never closer than about 56px. */
+function timeTicks(t0: number, t1: number, plotW: number): { t: number; label: string; year?: string }[] {
+  const span = Math.max(DAY, t1 - t0);
+  if (span <= 120 * DAY) {
+    const perDay = plotW / (span / DAY);
+    const k = [1, 2, 7, 14, 30].find((n) => n * perDay >= 56) ?? 30;
+    // Counted back from the newest day, so the last tick is always today's side of the chart.
+    const out = [];
+    for (let t = Math.floor(t1 / DAY) * DAY; t >= t0; t -= k * DAY) out.unshift({ t, label: dateLabel(t, "day", false) });
+    return out;
+  }
+  const perMonth = plotW / (span / (30.44 * DAY));
+  const m = [1, 2, 3, 6, 12, 24].find((n) => n * perMonth >= 44) ?? 24;
+  const out: { t: number; label: string; year?: string }[] = [];
+  const d0 = new Date(t0);
+  let seenYear = -1;
+  for (let i = 0; ; i++) {
+    const t = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + i, 1);
+    if (t > t1) break;
+    if (t < t0) continue;
+    const d = new Date(t);
+    const idx = d.getUTCFullYear() * 12 + d.getUTCMonth();
+    if (idx % m !== 0) continue;
+    if (m >= 12) out.push({ t, label: String(d.getUTCFullYear()) });
+    else {
+      const y = d.getUTCFullYear();
+      out.push({ t, label: MONTHS[d.getUTCMonth()], year: y !== seenYear ? String(y) : undefined });
+      seenYear = y;
+    }
+  }
+  return out;
+}
+
+export interface ChartLine {
   key: string;
   label: string;
-  values: (number | null)[];
+  step: Step;
+  /** Oldest first, at least four. */
+  points: Point[];
+  /** The period before or the year before, moved onto these dates: drawn dashed. */
+  compare: Point[] | null;
   /** The value as the readout shows it. */
   format: (n: number) => string;
   /** The value as an axis tick shows it. */
@@ -148,33 +213,33 @@ export interface TrendSeries {
   swatch: string;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** "2026-01" as its short month and year. */
-export function monthName(ym: string, withYear = true): string {
-  const [y, m] = ym.split("-");
-  const name = MONTHS[Number(m) - 1] ?? ym;
-  return withYear ? `${name} ${y}` : name;
-}
-
-/** Four equal steps from 0 up past `max`, each 1, 2, 2.5 or 5 times a power of ten, so every series' ticks land on the same gridlines. */
-function scale4(max: number): number[] {
-  if (!(max > 0)) return [0, 0.25, 0.5, 0.75, 1];
-  const rough = max / 4;
-  const mag = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((st) => st * 4 >= max) ?? 10 * mag;
-  return [0, 1, 2, 3, 4].map((k) => k * step);
+/**
+ * Runs of points close enough to join: a missing day breaks a daily line and a
+ * missing month a monthly one, rather than bridging it. Months are counted by
+ * the calendar, so a monthly line ending on a reading late in the next month
+ * still joins.
+ */
+function runs(points: Point[], step: Step): Point[][] {
+  const month = (t: number) => new Date(t).getUTCFullYear() * 12 + new Date(t).getUTCMonth();
+  const joins = (a: number, b: number) => (step === "day" ? b - a <= 3 * DAY : step === "month" ? month(b) - month(a) <= 1 : true);
+  const out: Point[][] = [];
+  for (const p of points) {
+    const last = out[out.length - 1];
+    if (last && joins(last[last.length - 1].t, p.t)) last.push(p);
+    else out.push([p]);
+  }
+  return out;
 }
 
 /**
- * Measures over months on one chart, each line in its own colour and on its
- * own scale from zero: the first measure's scale on the left, the second's on
- * the right, both on the same gridlines. A third has no scale drawn; its
- * values are in the readout. One measure alone gets a 10% wash under it.
- * Pointer or arrow keys move a crosshair whose readout lists every series at
- * that month.
+ * Measures over time on one chart, each in its own colour and on its own scale
+ * from zero: the first one's scale on the left, the second's on the right,
+ * both on the same gridlines; a third has its values in the readout. A
+ * comparison is the same colour, dashed. One line alone gets a 10% wash under
+ * it; two or more are named at their ends. Pointer or arrow keys move a
+ * crosshair whose readout lists every line at that date.
  */
-export function TrendChart({ months, series, active, height = 220 }: { months: string[]; series: TrendSeries[]; active: string[]; height?: number }) {
+export function TimeChart({ lines, height = 240, compareName }: { lines: ChartLine[]; height?: number; compareName?: (t: number, step: Step) => string }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [at, setAt] = useState<number | null>(null);
@@ -186,73 +251,83 @@ export function TrendChart({ months, series, active, height = 220 }: { months: s
     return () => ro.disconnect();
   }, []);
 
-  const shown = series.filter((x) => active.includes(x.key));
-  const scales = new Map(shown.map((x) => [x.key, scale4(Math.max(0, ...x.values.filter((v): v is number => v !== null)))]));
-  const [first, second] = shown;
-  const gutter = (x: TrendSeries | undefined) => (x ? Math.max(28, ...(scales.get(x.key) ?? []).map((t) => x.tick(t).length * 7 + 10)) : 18);
+  const all = lines.flatMap((l) => [...l.points, ...(l.compare ?? [])]);
+  const t0 = Math.min(...all.map((p) => p.t));
+  const t1 = Math.max(...all.map((p) => p.t));
+  const scales = new Map(lines.map((l) => [l.key, scale4(Math.max(0, ...l.points.map((p) => p.v), ...(l.compare ?? []).map((p) => p.v)))]));
+  const [first, second] = lines;
+  const gutter = (l: ChartLine | undefined) => (l ? Math.max(28, ...(scales.get(l.key) ?? []).map((t) => l.tick(t).length * 7 + 10)) : 18);
   const left = gutter(first);
   const right = second ? gutter(second) : 18;
   const padTop = 24;
   const bottom = 36;
   const plotW = Math.max(1, width - left - right);
   const plotH = height - padTop - bottom;
-  const n = months.length;
-  const x = (i: number) => left + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const x = (t: number) => left + (t1 === t0 ? plotW / 2 : ((t - t0) / (t1 - t0)) * plotW);
   const base = padTop + plotH;
   const yOf = (key: string) => {
     const top = scales.get(key)?.[4] || 1;
     return (v: number) => padTop + (1 - v / top) * plotH;
   };
+  const pathOf = (pts: Point[], y: (v: number) => number) => pts.map((p, k) => `${k ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
 
-  const lastIdx = (vals: (number | null)[]) => vals.reduce<number | null>((acc, v, i) => (v === null ? acc : i), null);
-  const paths = shown.map((sr) => {
-    const y = yOf(sr.key);
-    const runs: number[][] = [];
-    sr.values.forEach((v, i) => {
-      if (v === null) return;
-      const last = runs[runs.length - 1];
-      if (last && last[last.length - 1] === i - 1) last.push(i);
-      else runs.push([i]);
-    });
-    const pt = (i: number) => `${x(i).toFixed(1)},${y(sr.values[i] as number).toFixed(1)}`;
-    const line = runs.map((r) => r.map((i, k) => `${k ? "L" : "M"}${pt(i)}`).join("")).join("");
-    const area = runs.filter((r) => r.length > 1).map((r) => `M${x(r[0]).toFixed(1)},${base}` + r.map((i) => `L${pt(i)}`).join("") + `L${x(r[r.length - 1]).toFixed(1)},${base}Z`).join("");
-    return { sr, y, line, area, end: lastIdx(sr.values) };
+  const drawn = lines.map((l) => {
+    const y = yOf(l.key);
+    const parts = runs(l.points, l.step);
+    return {
+      l,
+      y,
+      line: parts.map((r) => pathOf(r, y)).join(""),
+      area: parts.filter((r) => r.length > 1).map((r) => `M${x(r[0].t).toFixed(1)},${base}` + r.map((p) => `L${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("") + `L${x(r[r.length - 1].t).toFixed(1)},${base}Z`).join(""),
+      dashed: l.compare ? runs(l.compare, l.step).map((r) => pathOf(r, y)).join("") : null,
+      end: l.points[l.points.length - 1],
+    };
   });
 
-  // Month names: every month when there is room, else every other one counted back from the newest.
-  const gap = plotW / Math.max(1, n - 1);
-  const every = gap < 34 ? Math.ceil(34 / gap) : 1;
-  const labelled = new Set(months.map((_, i) => i).filter((i) => (n - 1 - i) % every === 0));
-  // A year goes under the first named month of each year; one too close to the next year's is dropped.
-  const starts = [...labelled].filter((i, k, all) => k === 0 || months[i].slice(0, 4) !== months[all[k - 1]].slice(0, 4));
-  const years = new Set(starts.filter((i, k) => k === starts.length - 1 || x(starts[k + 1]) - x(i) >= 48));
+  // Names at the line ends, nudged apart so two never overlap.
+  const names = lines.length > 1
+    ? drawn.map((d) => ({ key: d.l.key, label: d.l.label, x: x(d.end.t), y: d.y(d.end.v) - 10 })).sort((a, b) => a.y - b.y)
+    : [];
+  for (let k = 1; k < names.length; k++) names[k].y = Math.max(names[k].y, names[k - 1].y + 14);
 
+  const ticks = width > 0 ? timeTicks(t0, t1, plotW) : [];
+  // The crosshair follows the first line's points; the others are read at the nearest point within their step.
+  const anchor = first?.points ?? [];
   const pick = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const i = Math.round(((e.clientX - r.left - left) / plotW) * (n - 1));
-    setAt(Math.min(n - 1, Math.max(0, i)));
+    const t = t0 + ((e.clientX - r.left - left) / plotW) * (t1 - t0);
+    const p = nearest(anchor, t);
+    setAt(p ? anchor.indexOf(p) : null);
   };
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       const d = e.key === "ArrowLeft" ? -1 : 1;
-      setAt((cur) => Math.min(n - 1, Math.max(0, (cur ?? n - 1) + (cur === null ? 0 : d))));
+      setAt((cur) => Math.min(anchor.length - 1, Math.max(0, (cur ?? anchor.length - 1) + (cur === null ? 0 : d))));
     } else if (e.key === "Escape") setAt(null);
   };
-  const newest = Math.max(-1, ...shown.map((sr) => lastIdx(sr.values) ?? -1));
-  // The readout sits right of the crosshair, else left of it, else as far in as the chart allows.
+  const when = at === null ? null : anchor[at]?.t ?? null;
+  const valueAt = (pts: Point[] | null, step: Step) => {
+    if (!pts || when === null) return null;
+    const p = nearest(pts, when);
+    return p && Math.abs(p.t - when) <= tolerance(step) ? p : null;
+  };
   const tip = useRef<HTMLDivElement>(null);
   const [tipW, setTipW] = useState(180);
-  useLayoutEffect(() => { if (tip.current) setTipW(tip.current.offsetWidth); }, [at, active.length]);
-  const cx = at === null ? 0 : x(at);
+  useLayoutEffect(() => { if (tip.current) setTipW(tip.current.offsetWidth); }, [at, lines.length]);
+  const cx = when === null ? 0 : x(when);
   const tipX = cx + 12 + tipW <= width ? cx + 12 : cx - 12 - tipW >= 0 ? cx - 12 - tipW : Math.max(0, Math.min(width - tipW, cx - tipW / 2));
-  const axisKey = (sr: TrendSeries, side: "left" | "right") => (
+  const axisKey = (l: ChartLine, side: "left" | "right") => (
     <div className={cn("pointer-events-none absolute top-0 inline-flex items-center gap-1.5 text-[0.75rem] text-muted-foreground", side === "left" ? "left-0" : "right-0")}>
-      <span className={cn("h-0.5 w-2.5 rounded-full", sr.swatch)} aria-hidden />
-      {sr.label}
+      <span className={cn("h-0.5 w-2.5 rounded-full", l.swatch)} aria-hidden />
+      {l.label}
     </div>
   );
+  const summary = lines.map((l) => {
+    const a = l.points[0];
+    const b = l.points[l.points.length - 1];
+    return `${l.label}: ${l.format(a.v)} on ${dateLabel(a.t, l.step)}, ${l.format(b.v)} on ${dateLabel(b.t, l.step)}, ${l.points.length} points`;
+  }).join(". ");
 
   return (
     <div
@@ -261,10 +336,10 @@ export function TrendChart({ months, series, active, height = 220 }: { months: s
       style={{ height }}
       tabIndex={0}
       role="img"
-      aria-label={shown.map((sr) => `${sr.label} by month: ` + months.map((m, i) => `${monthName(m)} ${sr.values[i] === null ? "no data" : sr.format(sr.values[i] as number)}`).join(", ")).join(". ")}
+      aria-label={summary}
       onPointerMove={pick}
       onPointerLeave={() => setAt(null)}
-      onFocus={() => setAt((c) => c ?? (newest >= 0 ? newest : null))}
+      onFocus={() => setAt((c) => c ?? (anchor.length ? anchor.length - 1 : null))}
       onBlur={() => setAt(null)}
       onKeyDown={key}
     >
@@ -282,42 +357,53 @@ export function TrendChart({ months, series, active, height = 220 }: { months: s
               </g>
             );
           })}
-          {months.map((m, i) =>
-            labelled.has(i) ? (
-              <text key={m} x={x(i)} y={base + 16} textAnchor="middle" className="fill-muted-foreground text-[0.75rem]">
-                {monthName(m, false)}
-                {years.has(i) && <tspan x={x(i)} dy="1.2em" className="fill-faint">{m.slice(0, 4)}</tspan>}
-              </text>
-            ) : null,
+          {ticks.map((tk) => (
+            <text key={tk.t} x={x(tk.t)} y={base + 16} textAnchor="middle" className="fill-muted-foreground text-[0.75rem]">
+              {tk.label}
+              {tk.year && <tspan x={x(tk.t)} dy="1.2em" className="fill-faint">{tk.year}</tspan>}
+            </text>
+          ))}
+          {drawn.length === 1 && <path d={drawn[0].area} fill="currentColor" fillOpacity={0.1} className={drawn[0].l.color} />}
+          {drawn.map((d) => d.dashed && <path key={`${d.l.key}-was`} d={d.dashed} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" className={d.l.color} />)}
+          {drawn.map((d) => <path key={d.l.key} d={d.line} fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className={d.l.color} />)}
+          {when !== null && <line x1={x(when) + 0.5} x2={x(when) + 0.5} y1={padTop} y2={base} className="stroke-muted-foreground" strokeWidth={1} />}
+          {drawn.flatMap((d) =>
+            [d.end, valueAt(d.l.points, d.l.step)].filter((p, k, a): p is Point => p !== null && a.indexOf(p) === k).map((p) => (
+              <circle key={`${d.l.key}-${p.t}`} cx={x(p.t)} cy={d.y(p.v)} r={4} fill="currentColor" strokeWidth={2} className={cn("stroke-card", d.l.color)} />
+            )),
           )}
-          {paths.length === 1 && <path d={paths[0].area} fill="currentColor" fillOpacity={0.1} className={paths[0].sr.color} />}
-          {paths.map((p) => <path key={p.sr.key} d={p.line} fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className={p.sr.color} />)}
-          {at !== null && <line x1={x(at) + 0.5} x2={x(at) + 0.5} y1={padTop} y2={base} className="stroke-muted-foreground" strokeWidth={1} />}
-          {paths.flatMap((p) =>
-            [...new Set([p.end, at])].map((i) =>
-              i === null || p.sr.values[i] === null ? null : (
-                <circle key={`${p.sr.key}-${i}`} cx={x(i)} cy={p.y(p.sr.values[i] as number)} r={4} fill="currentColor" strokeWidth={2} className={cn("stroke-card", p.sr.color)} />
-              ),
-            ),
-          )}
+          {names.map((nm) => (
+            <text key={`name-${nm.key}`} x={Math.min(nm.x, width - right - 4)} y={nm.y} textAnchor="end" className="fill-muted-foreground text-[0.75rem] font-medium" stroke="var(--color-card)" strokeWidth={3} paintOrder="stroke">
+              {nm.label}
+            </text>
+          ))}
         </svg>
       )}
-      {at !== null && (
+      {when !== null && (
         <div
           ref={tip}
           className="pointer-events-none absolute z-10 min-w-44 rounded-md bg-popover px-3 py-2 text-[0.8125rem] text-popover-foreground shadow-float"
           style={{ top: padTop, left: tipX }}
         >
-          <div className="mb-1 text-[0.75rem] text-muted-foreground">{monthName(months[at])}</div>
-          {[...shown, ...series.filter((o) => !active.includes(o.key))].map((o) => {
-            const on = active.includes(o.key);
+          <div className="mb-1 text-[0.75rem] text-muted-foreground">{dateLabel(when, first.step)}</div>
+          {lines.map((l) => {
+            const p = valueAt(l.points, l.step);
+            const was = valueAt(l.compare, l.step);
             return (
-              <div key={o.key} className="flex items-center justify-between gap-4">
-                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <span className={cn("h-0.5 w-2.5 rounded-full", on ? o.swatch : "bg-transparent")} aria-hidden />
-                  {o.label}
-                </span>
-                <span className={cn("tabular-nums text-foreground", on && "font-semibold")}>{o.values[at] === null ? "–" : o.format(o.values[at] as number)}</span>
+              <div key={l.key} className="flex flex-col">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span className={cn("h-0.5 w-2.5 rounded-full", l.swatch)} aria-hidden />
+                    {l.label}
+                  </span>
+                  <span className="font-semibold tabular-nums text-foreground">{p ? l.format(p.v) : "–"}</span>
+                </div>
+                {was && compareName && (
+                  <div className="flex items-center justify-between gap-4 text-[0.75rem] text-muted-foreground">
+                    <span className="pl-4">{compareName(was.t, l.step)}</span>
+                    <span className="tabular-nums">{l.format(was.v)}</span>
+                  </div>
+                )}
               </div>
             );
           })}

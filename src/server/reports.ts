@@ -8,12 +8,12 @@ import { DfsError, live, PRICE } from "./dfs.js";
 import {
   clusters, domainList, gapKeywords, isQuestion, keywordDetail, mergeBatch, mergeGap, parseAnchors, parseBacklinks,
   parseBacklinkSummary, parseCompetitors, parseKeywordList, parseLinkIntersect, parseRankedKeywords, parseRankHistory,
-  latestSerp, parseRankOverview, parseReferringDomains, parseSerp, parseSerpHistory, parseTopPages, siteStructure,
+  latestSerp, parseLinkHistory, parseRankOverview, parseReferringDomains, parseSerp, parseSerpHistory, parseTopPages, siteStructure,
 } from "./parse.js";
 import { bareDomain, get, newId, parseJson, query, run } from "./store.js";
 
 export const KINDS = [
-  "overview", "history", "organic-keywords", "top-pages", "competitors", "content-gap",
+  "overview", "history", "links-history", "organic-keywords", "top-pages", "competitors", "content-gap",
   "backlinks", "referring-domains", "anchors", "link-intersect",
   "keyword", "keyword-ideas", "batch",
 ] as const;
@@ -55,8 +55,21 @@ interface Fetched {
   cost: number;
 }
 
-const MONTH = 30 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+const MONTH = 30 * DAY;
 const monthsAgo = (n: number) => new Date(Date.now() - n * MONTH).toISOString().slice(0, 8) + "01";
+/** The first month DataForSEO Labs keeps a site's traffic estimate for. */
+export const HISTORY_FROM = "2020-10-01";
+/** The first day DataForSEO keeps a site's backlink counts for. */
+export const LINKS_FROM = "2019-01-30";
+/** Months from HISTORY_FROM to this one, both counted: what the history request is charged for. */
+export function monthsOfHistory(now = new Date()): number {
+  return (now.getUTCFullYear() - 2020) * 12 + now.getUTCMonth() + 1 - 10 + 1;
+}
+/** Days from LINKS_FROM to today, both counted: one row each. */
+export function daysOfLinks(now = new Date()): number {
+  return Math.floor((Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - Date.parse(LINKS_FROM)) / DAY) + 1;
+}
 const total = (r: unknown) => {
   const n = (r as { total_count?: unknown } | null)?.total_count;
   return typeof n === "number" ? n : null;
@@ -93,10 +106,23 @@ const DEFS: Record<Kind, Def> = {
   history: {
     subject: "domain",
     market: true,
-    estimate: () => PRICE.labsHistory(12),
+    // Every month DataForSEO has, so any period can be compared with the one before it.
+    estimate: () => PRICE.labsHistory(monthsOfHistory()),
     async fetch(env, target, m) {
-      const r = await live(env, "history", "/v3/dataforseo_labs/google/historical_rank_overview/live", { target, ...m, date_from: monthsAgo(12) });
+      const r = await live(env, "history", "/v3/dataforseo_labs/google/historical_rank_overview/live", { target, ...m, date_from: HISTORY_FROM });
       return { summary: null, rows: parseRankHistory(r.result), available: null, cost: r.cost };
+    },
+  },
+  "links-history": {
+    subject: "domain",
+    market: false,
+    // One row a day since DataForSEO began keeping them: the account's price list charges per request and per row.
+    estimate: () => PRICE.backlinks(daysOfLinks()),
+    async fetch(env, target) {
+      const r = await live(env, "links-history", "/v3/backlinks/timeseries_summary/live", {
+        target, date_from: LINKS_FROM, date_to: new Date().toISOString().slice(0, 10), group_range: "day", include_subdomains: true, rank_scale: "one_thousand",
+      });
+      return { summary: null, rows: parseLinkHistory(r.result), available: null, cost: r.cost };
     },
   },
   "organic-keywords": {
@@ -403,7 +429,7 @@ export async function listSaved(kinds: Kind[], offset: number, limit: number) {
   return { items: rows.slice(0, limit).map((r) => ({ ...r, options: parseJson(r.params, {}) })), more: rows.length > limit };
 }
 
-/** The saved copies of one domain's overview, oldest first: the points of its trend. */
+/** The saved copies of one domain's overview, oldest first: the points of its trend. Its scheduled readings are weekly or daily. */
 export async function overviewSeries(domain: string, m: Market, max = 26) {
   const rows = await query<{ data: string; fetched_at: string; cost: number }>(
     "SELECT data, fetched_at, cost FROM reports WHERE kind = 'overview' AND subject = ? AND location_code = ? AND language_code = ? ORDER BY fetched_at DESC LIMIT ?",
