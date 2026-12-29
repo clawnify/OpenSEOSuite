@@ -24,7 +24,7 @@ Conceptual UI illustrations of the app's main capabilities, with fictional examp
 ## What it does
 
 **Site explorer** (any domain)
-- **Overview**: domain rank, referring domains, backlinks, organic keywords, estimated organic traffic and its value, and how many keywords sit in each band of Google's results. One chart puts traffic, value, keywords and linking sites on a timeline: month by month back to October 2020 and linking sites day by day back to January 2019, over the last 30, 60 or 90 days, 6 months, 1 or 2 years or all of it, against the period or the year before.
+- **Overview**: domain rank, referring domains, backlinks, organic keywords, estimated organic traffic and its value, and how many keywords sit in each band of Google's results. One chart puts traffic, value, keywords and linking sites on a timeline: month by month back to October 2020 and linking sites day by day back to January 2019, over the last 30, 60 or 90 days, 6 months, 1 or 2 years or all of it, against the period or the year before. It remembers each person's measures, period and compare, on every site and device.
 - **Organic keywords**: every keyword the site ranks for, with position, volume, difficulty, cost per click, search intent, traffic and the ranking page. Filter by text or intent, sort any column.
 - **Top pages** and **site structure**: the pages that bring the traffic, and traffic grouped by folder.
 - **Competitors**: the sites that rank for the most of the same keywords.

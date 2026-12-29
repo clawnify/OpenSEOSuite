@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { initDB } from "@clawnify/db";
-import { addMonths, draw, endOnReading, linkDrop, monthStart, nearest, pickSource, readingStep, windowOf, type Point, type Source } from "../src/shared/trend.ts";
+import { addMonths, cleanView, DEFAULT_VIEW, draw, endOnReading, linkDrop, monthStart, nearest, periodToShow, pickSource, readingStep, windowOf, type PeriodId, type Point, type Source } from "../src/shared/trend.ts";
 import { parseLinkHistory } from "../src/server/parse.ts";
 import { daysOfLinks, monthsOfHistory } from "../src/server/reports.ts";
 import { getSettings, run } from "../src/server/store.ts";
@@ -187,4 +187,21 @@ test("a site is read again a week after its last reading, or a day after when re
   await run("UPDATE settings SET snapshot_cadence = 'off' WHERE id = 1");
   assert.equal((await getSettings()).snapshot_cadence, "off");
   assert.equal((await nextSnapshot(await getSettings(), now)).due, null);
+});
+
+test("a saved chart view keeps known values in the chart's order and drops the rest", () => {
+  assert.deepEqual(cleanView({ measures: ["links", "traffic", "links", "clicks"], period: "90d", compare: "year", table: true }),
+    { measures: ["traffic", "links"], period: "90d", compare: "year", table: true });
+  assert.deepEqual(cleanView({ measures: [], period: "5y", compare: "month", table: "yes" }), DEFAULT_VIEW);
+  assert.deepEqual(cleanView(null), DEFAULT_VIEW);
+  assert.deepEqual(cleanView("traffic"), DEFAULT_VIEW);
+});
+
+test("a saved period with too few points shows the next longer one, and the saved one when it has them", () => {
+  const monthlyOnly = (id: PeriodId) => !["30d", "60d", "90d"].includes(id);
+  assert.equal(periodToShow("30d", monthlyOnly), "6m");
+  assert.equal(periodToShow("90d", monthlyOnly), "6m");
+  assert.equal(periodToShow("2y", monthlyOnly), "2y");
+  assert.equal(periodToShow("all", (id) => id === "30d" || id === "60d"), "60d");
+  assert.equal(periodToShow("1y", () => false), "1y");
 });

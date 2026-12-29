@@ -2,12 +2,13 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, RefreshCw } from "lucide-react";
 import { api, ApiError, qs } from "@/api";
 import { useApp } from "@/context";
+import { useChartView } from "@/hooks/use-chart-view";
 import { useLoad } from "@/hooks/use-load";
 import { ago, compact, full, money, percent, usd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
-  countIn, draw, endOnReading, monthStart, PERIODS, readingStep, windowOf, addMonths,
-  type CompareId, type Drawn, type PeriodId, type Point, type Source, type Step,
+  countIn, DEFAULT_VIEW, draw, endOnReading, monthStart, periodToShow, PERIODS, readingStep, windowOf, addMonths,
+  type CompareId, type Drawn, type MeasureId, type PeriodId, type Point, type Source, type Step,
 } from "../../shared/trend";
 import { dateLabel, rangeLabel, TimeChart, type ChartLine } from "./charts";
 import { Panel } from "./shared";
@@ -30,7 +31,6 @@ export interface TrendData {
   cadence: Cadence;
 }
 
-type MeasureId = "traffic" | "value" | "keywords" | "links";
 
 // A measure ticked on its own is orange. Ticked together, each keeps its own
 // colour: orange, blue, magenta and green. Green sits 7 ΔE from orange for
@@ -79,21 +79,32 @@ function stepName(step: Step, points: Point[]): string {
 export function Performance({ target, market }: { target: string; market: { loc?: number; lang?: string } }) {
   const { confirmSpend, setError, refresh } = useApp();
   const { data, reload } = useLoad<TrendData>(`/api/trend${qs({ subject: target, location_code: market.loc, language_code: market.lang })}`);
-  const [on, setOn] = useState<MeasureId[]>(["traffic"]);
-  const [period, setPeriod] = useState<PeriodId>("1y");
-  const [compare, setCompare] = useState<CompareId>("none");
-  const [table, setTable] = useState(false);
+  // The measures, period, compare and chart-or-table are this person's saved choices.
+  const { view, change } = useChartView();
+  const { measures: on, table } = view ?? DEFAULT_VIEW;
   const [busy, setBusy] = useState<"history" | "links-history" | null>(null);
 
   const sources = useMemo(() => (data ? Object.fromEntries(MEASURES.map((m) => [m.id, sourcesOf(m.id, data)])) as Record<MeasureId, Source[]> : null), [data]);
   const now = Date.now();
   const ticked = MEASURES.filter((m) => on.includes(m.id));
   const earliest = sources ? Math.min(...ticked.flatMap((m) => sources[m.id].map((s) => s.points[0]?.t ?? Infinity))) : Infinity;
-  const w = windowOf(period, now, Number.isFinite(earliest) ? earliest : null);
   const paint = (m: (typeof MEASURES)[number]) => (on.length === 1 ? ALONE : m);
 
-  // One measure always stays on; the order follows MEASURES so colours and axes never swap.
-  const flip = (id: MeasureId) => setOn((cur) => (cur.includes(id) ? (cur.length > 1 ? cur.filter((x) => x !== id) : cur) : MEASURES.map((x) => x.id).filter((x) => x === id || cur.includes(x))));
+  // A period is offered when some ticked measure has four points in it, or nothing is loaded yet.
+  const anyData = !!sources && ticked.some((m) => sources[m.id].length > 0);
+  const periodOptions = PERIODS.map((p) => {
+    const pw = windowOf(p.id, now, Number.isFinite(earliest) ? earliest : null);
+    const ok = !anyData || ticked.some((m) => sources && countIn(sources[m.id], pw) >= 4);
+    return { value: p.id, label: p.short, disabled: !ok, hint: ok ? undefined : `Fewer than 4 points in ${p.label}: traffic, value and keywords are estimated once a month` };
+  });
+  // The saved period, or the nearest one this site has enough points for; the saved one stays saved.
+  const period = periodToShow((view ?? DEFAULT_VIEW).period, (id) => !periodOptions.find((o) => o.value === id)!.disabled);
+  const savedCompare = (view ?? DEFAULT_VIEW).compare;
+  const compare: CompareId = period === "all" && savedCompare === "period" ? "none" : savedCompare;
+  const w = windowOf(period, now, Number.isFinite(earliest) ? earliest : null);
+
+  // One measure always stays on; the saved order follows MEASURES so colours and axes never swap.
+  const flip = (id: MeasureId) => change({ measures: on.includes(id) ? (on.length > 1 ? on.filter((x) => x !== id) : on) : [...on, id] });
 
   const fetchSeries = async (kind: "history" | "links-history", estimate: number) => {
     const what = kind === "history" ? "Fetch this site's traffic, value and keywords for every month since October 2020" : "Fetch how many sites linked to this one on each day since 30 January 2019";
@@ -120,13 +131,6 @@ export function Performance({ target, market }: { target: string; market: { loc?
       format: m.format, tick: m.money ? (v) => `$${tick(v)}` : tick, color: paint(m).color, swatch: paint(m).swatch,
     }));
 
-  // A period is offered when some ticked measure has four points in it, or nothing is loaded yet.
-  const anyData = results.some((r) => r.has);
-  const periodOptions = PERIODS.map((p) => {
-    const pw = windowOf(p.id, now, Number.isFinite(earliest) ? earliest : null);
-    const ok = !anyData || ticked.some((m) => sources && countIn(sources[m.id], pw) >= 4);
-    return { value: p.id, label: p.short, disabled: !ok, hint: ok ? undefined : `Fewer than 4 points in ${p.label}: traffic, value and keywords are estimated once a month` };
-  });
   const periodLabel = PERIODS.find((p) => p.id === period)!.label;
 
   const back = (t: number, step: Step) => {
@@ -172,7 +176,7 @@ export function Performance({ target, market }: { target: string; market: { loc?
   const needsLinks = !!data && !data.links && on.includes("links");
 
   const toggles = (
-    <div role="group" aria-label="Measures shown" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
+    <div role="group" aria-label="Measures shown" className={cn("flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1", !view && "invisible")}>
       {MEASURES.map((m) => {
         const isOn = on.includes(m.id);
         return (
@@ -202,13 +206,13 @@ export function Performance({ target, market }: { target: string; market: { loc?
 
   return (
     <Panel title="Organic performance" hint={on.length === 1 ? ticked[0].hint : "Each measure on its own scale from zero"} action={toggles}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented label="Period" value={period} onChange={(v) => setPeriod(v as PeriodId)} options={periodOptions} />
+      <div className={cn("flex flex-wrap items-center justify-between gap-2", !view && "invisible")}>
+        <Segmented label="Period" value={period} onChange={(v) => change({ period: v as PeriodId })} options={periodOptions} />
         <Select
           label="Compare with"
           prefix="Compare:"
           value={compare}
-          onChange={(v) => setCompare(v as CompareId)}
+          onChange={(v) => change({ compare: v as CompareId })}
           options={[
             { value: "none", label: "Off" },
             ...(period === "all" ? [] : [{ value: "period", label: "Previous period", hint: `The ${periodLabel} before` }]),
@@ -217,7 +221,7 @@ export function Performance({ target, market }: { target: string; market: { loc?
         />
       </div>
 
-      {!data ? (
+      {!data || !view ? (
         <div className="h-[240px] animate-pulse rounded-sm bg-secondary" aria-busy="true" />
       ) : (
         <>
@@ -285,7 +289,7 @@ export function Performance({ target, market }: { target: string; market: { loc?
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             {lines.length > 0 ? (
-              <button type="button" onClick={() => setTable((t) => !t)} className="text-[0.8125rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+              <button type="button" onClick={() => change({ table: !table })} className="text-[0.8125rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
                 {table ? "Show as chart" : "Show as table"}
               </button>
             ) : <span />}

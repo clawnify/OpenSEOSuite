@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS settings (
   snapshot_daily INTEGER NOT NULL DEFAULT 0
 );
 
+-- Each person's own choices, kept by their user id. chart is JSON: the measures
+-- ticked on the site chart, its period, its compare and whether it shows a table.
+CREATE TABLE IF NOT EXISTS preferences (
+  user_id TEXT PRIMARY KEY,
+  chart TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- A site you work on: yours, or a client's. Competitors belong to it.
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,

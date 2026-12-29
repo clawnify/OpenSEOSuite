@@ -35,6 +35,48 @@ export const PERIODS: { id: PeriodId; label: string; short: string; days?: numbe
   { id: "all", label: "All", short: "All" },
 ];
 
+export type MeasureId = "traffic" | "value" | "keywords" | "links";
+export const MEASURE_IDS: MeasureId[] = ["traffic", "value", "keywords", "links"];
+
+/** How a person last left the chart: which measures are ticked, the period, the compare, chart or table. */
+export interface ChartView {
+  measures: MeasureId[];
+  period: PeriodId;
+  compare: CompareId;
+  table: boolean;
+}
+
+export const DEFAULT_VIEW: ChartView = { measures: ["traffic"], period: "1y", compare: "none", table: false };
+
+/**
+ * A saved view as the chart can use it: unknown values give way to the default,
+ * measures keep the chart's order without repeats, and one always stays ticked.
+ */
+export function cleanView(raw: unknown): ChartView {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const asked = Array.isArray(r.measures) ? r.measures : [];
+  const measures = MEASURE_IDS.filter((id) => asked.includes(id));
+  return {
+    measures: measures.length ? measures : DEFAULT_VIEW.measures,
+    period: PERIODS.some((p) => p.id === r.period) ? (r.period as PeriodId) : DEFAULT_VIEW.period,
+    compare: r.compare === "period" || r.compare === "year" ? r.compare : "none",
+    table: r.table === true,
+  };
+}
+
+/**
+ * The period to show when the saved one has too few points for this site (30
+ * days of monthly estimates): the next longer one that has enough, else the
+ * nearest shorter one. The saved choice itself is kept for sites that have it.
+ */
+export function periodToShow(saved: PeriodId, offered: (id: PeriodId) => boolean): PeriodId {
+  if (offered(saved)) return saved;
+  const i = PERIODS.findIndex((p) => p.id === saved);
+  const longer = PERIODS.slice(i + 1).find((p) => offered(p.id));
+  const shorter = PERIODS.slice(0, i).reverse().find((p) => offered(p.id));
+  return longer?.id ?? shorter?.id ?? saved;
+}
+
 /** `t` moved by whole calendar months, keeping the day (a month's first day stays a first day). */
 export function addMonths(t: number, months: number): number {
   const d = new Date(t);

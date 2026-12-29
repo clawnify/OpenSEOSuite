@@ -1,5 +1,6 @@
 import { lookupCost, trackCost } from "../shared/price.js";
-import { createApp, createRoute, z, caller, pageParams, PageQuery, widgets, type Widget } from "@clawnify/app";
+import { cleanView, DEFAULT_VIEW, MEASURE_IDS, PERIODS } from "../shared/trend.js";
+import { createApp, createRoute, z, caller, pageParams, PageQuery, user, widgets, type Widget } from "@clawnify/app";
 import { verifyDelivery } from "@clawnify/queue";
 import type { Context } from "hono";
 import type { CredentialBinding } from "@clawnify/connections";
@@ -173,6 +174,35 @@ app.openapi(createRoute({ method: "patch", path: "/api/settings", summary: "Chan
   if (sets.length) await run(`UPDATE settings SET ${sets.join(", ")} WHERE id = 1`, vals);
   await stepSoon(c.env, originOf(c)).catch(() => undefined);
   return c.json({ settings: await getSettings() }, 200);
+});
+
+// Each person's own choices, such as how they last left the site chart. They
+// follow the person to any device and change nothing for anyone else.
+const ChartViewBody = z.object({
+  measures: z.array(z.enum(MEASURE_IDS as [string, ...string[]])).min(1).openapi({ description: "Ticked measures: traffic, value, keywords, links" }),
+  period: z.enum(PERIODS.map((p) => p.id) as [string, ...string[]]),
+  compare: z.enum(["none", "period", "year"]),
+  table: z.boolean().openapi({ description: "true shows the numbers as a table instead of the chart" }),
+});
+
+app.openapi(createRoute({ method: "get", path: "/api/preferences", summary: "The caller's own chart choices (measures, period, compare, chart or table). Free", responses: RESPONSES }), async (c) => {
+  const u = user(c);
+  if (!u) return c.json({ chart: DEFAULT_VIEW, saves: false }, 200);
+  const row = await get<{ chart: string }>("SELECT chart FROM preferences WHERE user_id = ?", [u.id]);
+  return c.json({ chart: cleanView(row ? parseJson(row.chart, {}) : {}), saves: true }, 200);
+});
+
+app.openapi(createRoute({ method: "put", path: "/api/preferences", summary: "Save the caller's own chart choices. Changes nothing for anyone else", request: body(z.object({ chart: ChartViewBody })), responses: RESPONSES }), async (c) => {
+  const u = user(c);
+  if (!u) return c.json({ error: "Only a signed-in person has preferences to save." }, 403);
+  const b = (await c.req.json().catch(() => ({}))) as { chart?: unknown };
+  const chart = cleanView(b.chart);
+  await run(
+    `INSERT INTO preferences (user_id, chart) VALUES (?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET chart = excluded.chart, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+    [u.id, JSON.stringify(chart)],
+  );
+  return c.json({ chart, saves: true }, 200);
 });
 
 app.openapi(createRoute({
